@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#FFFBF5">
+  <title>{% block title %}BULO{% endblock %} · BULO B2B</title>
+  <link rel="icon" href="/static/img/favicon.svg" type="image/svg+xml">
+
+  {# Шрифты: Unbounded — заголовки и цифры, Manrope — интерфейс (оба с кириллицей) #}
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Unbounded:wght@500;600;700&display=swap" rel="stylesheet">
+
+  {# Tailwind CSS (Play CDN) с цветами бренда #}
+  <script src="https://cdn.tailwindcss.com/3.4.16"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            canvas: '#FFFBF5', ink: '#1F1A17', line: '#F0E7DC',
+            bulo: { 50: '#FFF3EA', 100: '#FFE3D0', 500: '#F26A1B', 600: '#D9550C', 700: '#B44409' },
+            honey: { 50: '#FFF7DB', 100: '#FFEDB8', 400: '#FFC83D', 600: '#E9A800' },
+          },
+          fontFamily: { sans: ['Manrope', 'system-ui', 'sans-serif'], display: ['Unbounded', 'Manrope', 'sans-serif'] },
+        },
+      },
+    };
+  </script>
+  <link rel="stylesheet" href="/static/css/app.css?v={{ asset_version }}">
+
+  {# Наши скрипты регистрируются ДО запуска Alpine (порядок defer сохраняется) #}
+  <script defer src="/static/js/core/toast.js?v={{ asset_version }}"></script>
+  <script defer src="/static/js/core/api.js?v={{ asset_version }}"></script>
+  <script defer src="/static/js/core/format.js?v={{ asset_version }}"></script>
+  <script defer src="/static/js/core/art.js?v={{ asset_version }}"></script>
+  {% block scripts %}{% endblock %}
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.8/dist/cdn.min.js"></script>
+  {% block head %}{% endblock %}
+</head>
+<body class="{% block body_class %}min-h-screen{% endblock %}">
+  {% block body %}{% endblock %}
+
+  {# ---------- Контейнер toast-уведомлений ---------- #}
+  {% from "components/icons.html" import icon %}
+  <div class="toast-stack" x-data aria-live="polite">
+    <template x-for="t in $store.toasts.items" :key="t.id">
+      <div class="toast" :class="'toast-' + t.type"
+           x-show="t.visible"
+           x-transition:enter="transition ease-out duration-200"
+           x-transition:enter-start="opacity-0 translate-y-2 scale-95"
+           x-transition:enter-end="opacity-100 translate-y-0 scale-100"
+           x-transition:leave="transition ease-in duration-200"
+           x-transition:leave-start="opacity-100"
+           x-transition:leave-end="opacity-0 translate-x-4">
+        <div class="toast-ico">
+          <template x-if="t.type === 'success'"><span>{{ icon("check", "w-4 h-4") }}</span></template>
+          <template x-if="t.type === 'error'"><span>{{ icon("x", "w-4 h-4") }}</span></template>
+          <template x-if="t.type === 'warning'"><span>{{ icon("alert", "w-4 h-4") }}</span></template>
+          <template x-if="t.type === 'info'"><span>{{ icon("info", "w-4 h-4") }}</span></template>
+        </div>
+        <div class="flex-1 pt-1 leading-snug" x-text="t.message"></div>
+        <button class="text-[var(--ink-faint)] hover:text-[var(--ink)] pt-1" @click="$store.toasts.dismiss(t.id)" aria-label="Закрыть">{{ icon("x", "w-4 h-4") }}</button>
+      </div>
+    </template>
+  </div>
+
+  {# Флеш-сообщение, переданное через query (?toast=...) — например, после редиректа #}
+  <script>
+    document.addEventListener('alpine:initialized', () => {
+      const p = new URLSearchParams(location.search);
+      if (p.get('toast')) { toast.success(p.get('toast')); history.replaceState(null, '', location.pathname); }
+    });
+  </script>
+</body>
+</html>

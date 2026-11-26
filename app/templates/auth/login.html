@@ -1,0 +1,105 @@
+{% extends "base.html" %}
+{% from "components/ui.html" import logo %}
+{% from "components/icons.html" import icon %}
+{% block title %}Вход{% endblock %}
+
+{% block body %}
+<div class="min-h-screen grid lg:grid-cols-[1.05fr_1fr]">
+
+  {# ---------- Левая брендовая панель (только на десктопе) ---------- #}
+  <aside class="hidden lg:flex relative overflow-hidden flex-col justify-between p-12 text-white"
+         style="background: radial-gradient(110% 90% at 85% 10%, #FFC83D 0%, rgba(255,200,61,0) 55%), radial-gradient(120% 120% at 0% 100%, #B44409 0%, rgba(180,68,9,0) 60%), linear-gradient(150deg, #F58A2E 0%, #F26A1B 55%, #D9550C 100%);">
+    <div class="grain absolute inset-0"></div>
+    {# декоративные «спирали синнабона» #}
+    <svg class="absolute -right-24 -bottom-24 w-[520px] opacity-[.14]" viewBox="0 0 200 200" fill="none" stroke="#fff" stroke-width="10" stroke-linecap="round">
+      <path d="M100 30a70 70 0 1 0 70 70 50 50 0 0 0-50-50 32 32 0 0 0-32 32 16 16 0 0 0 16 16"/>
+    </svg>
+
+    <div class="relative">{{ logo(dark=True, size="lg") }}</div>
+
+    <div class="relative max-w-lg">
+      <div class="inline-flex items-center gap-2 rounded-full bg-white/15 px-3.5 py-1.5 text-xs font-bold tracking-wide backdrop-blur">
+        {{ icon("sparkles", "w-4 h-4") }} B2B-платформа цеха BULO · Бишкек
+      </div>
+      <h1 class="font-display text-[2.6rem] leading-[1.08] font-semibold mt-6">Свежая выпечка<br>к открытию вашей<br>кофейни</h1>
+      <p class="mt-5 text-lg text-white/85 font-medium leading-relaxed">Оформляйте ночной заказ до&nbsp;22:00 — к&nbsp;утру синнабоны и круассаны уже будут на&nbsp;витрине.</p>
+    </div>
+
+    <div class="relative grid grid-cols-3 gap-4 max-w-lg">
+      {% for value, label in [("22:00", "дедлайн заказа"), ("07:30", "доставка до"), ("8+", "позиций выпечки")] %}
+      <div class="rounded-2xl bg-white/[.12] backdrop-blur px-4 py-3.5 border border-white/15">
+        <div class="font-display text-xl font-semibold">{{ value }}</div>
+        <div class="text-xs font-semibold text-white/75 mt-1">{{ label }}</div>
+      </div>
+      {% endfor %}
+    </div>
+  </aside>
+
+  {# ---------- Форма входа ---------- #}
+  <main class="flex items-center justify-center px-5 py-10 sm:px-10">
+    <div class="w-full max-w-[400px] fade-up" x-data="loginForm()">
+      <div class="lg:hidden mb-10">{{ logo(size="lg") }}</div>
+
+      <h2 class="font-display text-[1.7rem] font-semibold">С возвращением</h2>
+      <p class="mt-2 text-[var(--ink-muted)] font-medium">Войдите в личный кабинет кофейни или цеха.</p>
+
+      <form class="mt-8 space-y-5" @submit.prevent="submit" novalidate>
+        <div>
+          <label class="field-label" for="login">Логин</label>
+          <input id="login" class="input" :class="errors.login && 'is-invalid'" x-model.trim="login"
+                 autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="например, archa" autofocus>
+          <p class="field-error" x-show="errors.login" x-text="errors.login" x-cloak></p>
+        </div>
+        <div>
+          <label class="field-label" for="password">Пароль</label>
+          <div class="relative">
+            <input id="password" class="input pr-12" :class="errors.password && 'is-invalid'" x-model="password"
+                   :type="showPwd ? 'text' : 'password'" autocomplete="current-password" placeholder="••••••••">
+            <button type="button" class="absolute right-2 top-1/2 -translate-y-1/2 w-9 h-9 rounded-lg text-[var(--ink-faint)] hover:text-[var(--ink)] flex items-center justify-center"
+                    @click="showPwd = !showPwd" :aria-label="showPwd ? 'Скрыть пароль' : 'Показать пароль'">{{ icon("eye", "w-5 h-5") }}</button>
+          </div>
+          <p class="field-error" x-show="errors.password" x-text="errors.password" x-cloak></p>
+        </div>
+
+        <button type="submit" class="btn btn-primary btn-lg w-full" :disabled="loading">
+          <svg x-show="loading" x-cloak class="w-5 h-5 animate-spin" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-opacity=".3" stroke-width="3"/><path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>
+          <span x-text="loading ? 'Входим…' : 'Войти'"></span>
+          <span x-show="!loading">{{ icon("arrow-right", "w-5 h-5") }}</span>
+        </button>
+      </form>
+
+      <div class="mt-8 rounded-2xl bg-[var(--honey-50)] border border-[var(--honey-100)] p-4 text-sm">
+        <div class="flex items-center gap-2 font-bold text-[#7A5600]">{{ icon("lock", "w-4 h-4") }} Нет доступа?</div>
+        <p class="mt-1 text-[var(--ink-2)] font-medium">Логин и пароль для кофейни выдаёт менеджер BULO. Звоните: +996 555 000 777</p>
+      </div>
+    </div>
+  </main>
+</div>
+
+<script>
+  /** Форма входа: валидация на клиенте + запрос к /api/auth/login без перезагрузки */
+  function loginForm() {
+    return {
+      login: '', password: '', showPwd: false, loading: false, errors: {},
+      validate() {
+        this.errors = {};
+        if (this.login.length < 3) this.errors.login = 'Введите логин (минимум 3 символа)';
+        if (this.password.length < 4) this.errors.password = 'Введите пароль';
+        return Object.keys(this.errors).length === 0;
+      },
+      async submit() {
+        if (!this.validate()) return;
+        this.loading = true;
+        try {
+          const res = await api.post('/api/auth/login', { login: this.login, password: this.password });
+          toast.success(`Добро пожаловать, ${res.full_name}!`);
+          setTimeout(() => { window.location.href = res.redirect; }, 450);
+        } catch (e) {
+          toast.error(e.message);
+          this.loading = false;
+        }
+      },
+    };
+  }
+</script>
+{% endblock %}

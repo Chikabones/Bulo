@@ -1,0 +1,161 @@
+{% extends "admin/layout.html" %}
+{% from "components/ui.html" import status_badge, empty_state, page_header %}
+{% from "components/icons.html" import icon %}
+{% block title %}Дашборд{% endblock %}
+{% block crumb %}Дашборд · смена на {{ kpi.delivery_date|date_human }}{% endblock %}
+{% block scripts %}
+<script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.6/dist/chart.umd.min.js"></script>
+<script defer src="/static/js/admin/dashboard.js?v={{ asset_version }}"></script>
+{% endblock %}
+
+{# KPI-карточка со сравнением «к тому же дню неделю назад» #}
+{% macro kpi_tile(label, value, ico, hint, delta=None, accent=False, delay=0) -%}
+<div class="card kpi fade-up {{ 'kpi-accent' if accent }}" style="animation-delay: {{ delay }}ms">
+  <div class="kpi-icon {{ '' if accent else 'bg-[var(--orange-50)] text-[var(--orange)]' }}">{{ icon(ico, "w-5 h-5") }}</div>
+  <div class="kpi-label">{{ label }}</div>
+  <div class="kpi-value num">{{ value }}</div>
+  <div class="mt-2 flex items-center gap-2 text-sm font-semibold {{ 'text-white/85' if accent else 'text-[var(--ink-muted)]' }}">
+    {% if delta is not none %}
+      {% set up = delta >= 0 %}
+      <span class="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-xs font-extrabold num
+                   {{ ('bg-white/20 text-white' if accent else ('bg-[var(--success-50)] text-[var(--success)]' if up else 'bg-[var(--danger-50)] text-[var(--danger)]')) }}"
+            title="К тому же дню неделю назад">{{ '▲' if up else '▼' }} {{ '%+.1f'|format(delta)|replace('.', ',') }}%</span>
+    {% endif %}
+    <span>{{ hint }}</span>
+  </div>
+</div>
+{%- endmacro %}
+
+{% block content %}
+{% call page_header("Здравствуйте, " ~ user.full_name.split(' ')[0], "Сводка по заказам на " ~ (kpi.delivery_date|date_full)) %}
+  <a href="/admin/production" class="btn btn-secondary">{{ icon("factory", "w-4 h-4") }} План цеха</a>
+  <a href="/admin/procurement" class="btn btn-primary">{{ icon("basket", "w-4 h-4") }} Закупка сырья</a>
+{% endcall %}
+
+{# ---------- KPI на завтра ---------- #}
+<div class="grid gap-5 sm:grid-cols-2 xl:grid-cols-4">
+  {{ kpi_tile("Сумма на завтра", kpi.total_amount|money, "coins", "к прошлой неделе", d.deltas.amount, accent=True) }}
+  {{ kpi_tile("Единиц выпечки", kpi.total_items|number ~ " шт", "croissant", "к прошлой неделе", d.deltas.pieces, delay=60) }}
+  {{ kpi_tile("Кофеен-заказчиков", kpi.partners_count, "store", kpi.orders_count ~ " заявок на завтра", delay=120) }}
+  {% set deadline_passed = now >= deadline %}
+  {{ kpi_tile("Статус смены",
+         "Закрыта" if kpi.shift_closed else ("В работе" if deadline_passed else "Приём"),
+         "lock" if (kpi.shift_closed or deadline_passed) else "clock",
+         ("приём закрыт в " if deadline_passed else "заказы до ") ~ deadline.strftime('%H:%M') ~ " по Бишкеку",
+         delay=180) }}
+</div>
+
+<div class="grid gap-5 mt-6 xl:grid-cols-[1.65fr_1fr]">
+  {# ---------- Динамика заказов по дням ---------- #}
+  <section class="card p-6 fade-up" style="animation-delay:200ms" x-data="dashboardChart({{ chart_json|tojson|forceescape }})">
+    <div class="flex flex-wrap items-start justify-between gap-3">
+      <div>
+        <h2 class="font-display text-base font-semibold" x-text="metric === 'amount' ? 'Сумма заказов по дням доставки' : 'Выпечка по дням доставки, шт'">Сумма заказов по дням доставки</h2>
+        <p class="text-sm font-semibold text-[var(--ink-muted)] mt-0.5">
+          7 дней: <b class="text-[var(--ink)] num" x-text="fmtValue(factTotal)"></b> · в среднем <span class="num" x-text="fmtValue(Math.round(factAvg))"></span> в день
+        </p>
+      </div>
+      <div class="flex gap-2">
+        <div class="tabs !p-[3px]">
+          <button class="tab !h-8 !text-xs" :class="metric === 'amount' && 'is-active'" @click="metric = 'amount'">Сумма</button>
+          <button class="tab !h-8 !text-xs" :class="metric === 'pieces' && 'is-active'" @click="metric = 'pieces'">Штуки</button>
+        </div>
+        <div class="tabs !p-[3px]">
+          <button class="tab !h-8 !text-xs" :class="view === 'chart' && 'is-active'" @click="view = 'chart'" title="График">{{ icon("chart", "w-4 h-4") }}</button>
+          <button class="tab !h-8 !text-xs" :class="view === 'table' && 'is-active'" @click="view = 'table'" title="Таблица">{{ icon("menu", "w-4 h-4") }}</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="mt-5 h-[280px]" x-show="view === 'chart'"><canvas x-ref="canvas" role="img" aria-label="Столбчатая диаграмма заказов по дням доставки"></canvas></div>
+    <div class="mt-3 flex items-center gap-5 text-xs font-bold text-[var(--ink-muted)]" x-show="view === 'chart'">
+      <span class="inline-flex items-center gap-1.5"><span class="w-3 h-3 rounded-[3px] bg-[var(--orange)]"></span>Факт</span>
+      <span class="inline-flex items-center gap-1.5"><span class="w-3 h-3 rounded-[3px] border border-[var(--orange)]" style="background: repeating-linear-gradient(135deg, #FFE3D0 0 2px, #F26A1B 2px 3.5px)"></span>План на завтра (заказы ещё принимаются)</span>
+    </div>
+
+    {# Табличный вид тех же данных (доступность, печать) #}
+    <div class="mt-4 max-h-[320px] overflow-auto rounded-xl border border-[var(--line)]" x-show="view === 'table'" x-cloak>
+      <table class="table text-sm">
+        <thead><tr><th>Дата доставки</th><th class="text-right">Заказов</th><th class="text-right">Штук</th><th class="text-right">Сумма</th></tr></thead>
+        <tbody>
+          <template x-for="(d, i) in series.slice().reverse()" :key="d.date">
+            <tr><td class="font-semibold" x-text="d.full + (i === 0 ? ' · план' : '')"></td><td class="text-right num" x-text="d.orders"></td>
+                <td class="text-right num" x-text="fmt.number(d.pieces)"></td><td class="text-right num font-bold" x-text="fmt.money(d.amount)"></td></tr>
+          </template>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  {# ---------- Топ-5 и итоги недели ---------- #}
+  <div class="space-y-5">
+    <section class="card p-6 fade-up" style="animation-delay:260ms">
+      <div class="flex items-baseline justify-between">
+        <h2 class="font-display text-base font-semibold">Топ-5 позиций</h2>
+        <span class="text-xs font-bold text-[var(--ink-faint)]">за 7 дней, шт</span>
+      </div>
+      {% set top_max = (d.top[0].qty if d.top else 1) %}
+      <ol class="mt-4 space-y-3.5">
+        {% for t in d.top %}
+        <li class="group" title="{{ t.name }}: {{ t.qty }} шт на {{ t.amount|money }}">
+          <div class="flex items-center gap-3 text-sm">
+            <span class="w-5 text-xs font-extrabold text-[var(--ink-faint)] num">{{ loop.index }}</span>
+            <span class="flex-1 font-bold truncate">{{ t.name }}</span>
+            <span class="font-extrabold num">{{ t.qty|number }}</span>
+          </div>
+          <div class="ml-8 mt-1.5 h-2 rounded-full bg-[var(--line)] overflow-hidden">
+            <div class="h-full rounded-full bg-[var(--orange)] group-hover:bg-[var(--orange-600)] transition-colors" style="width: {{ t.qty / top_max * 100 }}%"></div>
+          </div>
+        </li>
+        {% else %}
+        <li class="text-sm font-semibold text-[var(--ink-muted)]">За неделю заказов не было</li>
+        {% endfor %}
+      </ol>
+    </section>
+
+    <section class="card p-6 fade-up" style="animation-delay:320ms">
+      <h2 class="font-display text-base font-semibold">Итоги 7 дней</h2>
+      <dl class="mt-4 grid grid-cols-2 gap-4">
+        <div><dt class="kpi-label">Выручка</dt><dd class="font-display text-lg font-semibold num mt-1">{{ d.week.revenue|money }}</dd></div>
+        <div><dt class="kpi-label">Валовая прибыль</dt><dd class="font-display text-lg font-semibold num mt-1">{{ d.week.profit|money }}</dd>
+             <dd class="text-xs font-bold text-[var(--success)] mt-0.5">маржа {{ '%.1f'|format(d.week.margin)|replace('.', ',') }}%</dd></div>
+        <div><dt class="kpi-label">Средний чек</dt><dd class="font-display text-lg font-semibold num mt-1">{{ d.week.avg_check|money }}</dd></div>
+        <div><dt class="kpi-label">Отмены</dt><dd class="font-display text-lg font-semibold num mt-1">{{ d.week.cancelled }}</dd>
+             <dd class="text-xs font-bold text-[var(--ink-muted)] mt-0.5">{{ '%.1f'|format(d.week.cancel_rate)|replace('.', ',') }}% заявок</dd></div>
+      </dl>
+    </section>
+  </div>
+</div>
+
+{# ---------- Заказы на завтра ---------- #}
+<section class="card fade-up overflow-hidden mt-6" style="animation-delay:380ms">
+  <div class="flex items-center justify-between px-6 pt-5 pb-4">
+    <div>
+      <h2 class="font-display text-base font-semibold">Заказы на {{ kpi.delivery_date|date_human }}</h2>
+      <p class="text-sm text-[var(--ink-muted)] font-medium mt-0.5">Поступившие заявки кофеен</p>
+    </div>
+    <a href="/admin/production" class="link text-sm">Производственный план →</a>
+  </div>
+  {% if orders %}
+  <div class="overflow-x-auto">
+    <table class="table">
+      <thead><tr><th>№ заказа</th><th>Кофейня</th><th>Комментарий</th><th class="text-right">Шт</th><th class="text-right">Сумма</th><th>Статус</th></tr></thead>
+      <tbody>
+        {% for o in orders %}
+        <tr>
+          <td class="font-bold num whitespace-nowrap">{{ o.number }}</td>
+          <td><div class="font-bold">{{ o.partner.name }}</div><div class="text-xs text-[var(--ink-muted)] font-medium">{{ o.partner.address }}</div></td>
+          <td class="text-sm text-[var(--ink-2)] font-medium max-w-[260px]">{{ o.comment or "—" }}</td>
+          <td class="text-right num font-semibold">{{ o.total_items }}</td>
+          <td class="text-right num font-bold whitespace-nowrap {{ 'line-through text-[var(--ink-faint)]' if o.status == 'cancelled' }}">{{ o.total_amount|money }}</td>
+          <td>{{ status_badge(o.status) }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+    {{ empty_state("Заказов на завтра пока нет", "Кофейни могут оформить заявку до " ~ deadline.strftime('%H:%M') ~ ".", "receipt") }}
+  {% endif %}
+</section>
+{% endblock %}

@@ -1,0 +1,112 @@
+{# =====================================================================
+   Модальные окна раздела «Партнёры»: форма кофейни, выданный доступ,
+   подтверждение блокировки. Подключаются внутри x-data partnersAdmin / partnerCard.
+   ===================================================================== #}
+{% from "components/icons.html" import icon %}
+
+{# ---------- Форма кофейни ---------- #}
+<template x-teleport="body">
+  <div x-show="formOpen" x-cloak @keydown.escape.window="formOpen = false">
+    <div class="modal-backdrop" x-show="formOpen" x-transition.opacity @click="formOpen = false"></div>
+    <div class="modal-panel !w-[min(680px,calc(100vw-2rem))]" x-show="formOpen" x-transition>
+      <h3 class="font-display text-lg font-semibold" x-text="editId ? 'Данные кофейни' : 'Новая кофейня'"></h3>
+      <p class="text-sm font-medium text-[var(--ink-muted)] mt-1" x-show="!editId">Логин и пароль будут сгенерированы автоматически и показаны один раз.</p>
+      <form class="mt-5 grid sm:grid-cols-2 gap-4" @submit.prevent="save()" novalidate>
+        <div>
+          <label class="field-label">Название кофейни</label>
+          <input class="input" :class="errors.name && 'is-invalid'" x-model="form.name" placeholder="Кофейня «Жибек»">
+          <p class="field-error" x-show="errors.name" x-text="errors.name"></p>
+        </div>
+        <div>
+          <label class="field-label">Юрлицо / ИП <span class="text-[var(--ink-faint)] font-semibold">(для накладных)</span></label>
+          <input class="input" x-model="form.legal_name" placeholder="ОсОО «…» или ИП …">
+        </div>
+        <div class="sm:col-span-2">
+          <label class="field-label">Адрес доставки</label>
+          <input class="input" :class="errors.address && 'is-invalid'" x-model="form.address">
+          <p class="field-error" x-show="errors.address" x-text="errors.address"></p>
+        </div>
+        <div class="sm:col-span-2">
+          <label class="field-label">Примечание для курьера</label>
+          <input class="input" x-model="form.delivery_notes" placeholder="Вход со двора, звонить за 10 минут">
+        </div>
+        <div>
+          <label class="field-label">Контактное лицо</label>
+          <input class="input" :class="errors.contact_person && 'is-invalid'" x-model="form.contact_person" placeholder="Имя Фамилия">
+          <p class="field-error" x-show="errors.contact_person" x-text="errors.contact_person"></p>
+        </div>
+        <div>
+          <label class="field-label">Телефон</label>
+          <input class="input num" :class="errors.phone && 'is-invalid'" x-model="form.phone" inputmode="tel" placeholder="+996 555 123 456">
+          <p class="field-error" x-show="errors.phone" x-text="errors.phone"></p>
+        </div>
+        <div>
+          <label class="field-label">E-mail</label>
+          <input class="input" :class="errors.email && 'is-invalid'" x-model="form.email" type="email" placeholder="необязательно">
+          <p class="field-error" x-show="errors.email" x-text="errors.email"></p>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="field-label">№ в маршруте</label>
+            <input class="input num" type="number" min="0" x-model="form.route_order">
+          </div>
+          <div x-show="!editId">
+            <label class="field-label">Логин</label>
+            <input class="input" :class="errors.login && 'is-invalid'" x-model="form.login" placeholder="авто" autocapitalize="none">
+          </div>
+          <p class="field-error col-span-2 -mt-1" x-show="errors.login" x-text="errors.login"></p>
+        </div>
+        <div class="sm:col-span-2 flex justify-end gap-3 pt-2">
+          <button type="button" class="btn btn-secondary" @click="formOpen = false">Отмена</button>
+          <button type="submit" class="btn btn-primary" :disabled="saving" x-text="saving ? 'Сохраняем…' : (editId ? 'Сохранить' : 'Создать и выдать доступ')"></button>
+        </div>
+      </form>
+    </div>
+  </div>
+</template>
+
+{# ---------- Выданный доступ (показывается один раз) ---------- #}
+<template x-teleport="body">
+  <div x-show="credentials" x-cloak>
+    <div class="modal-backdrop" x-show="credentials" x-transition.opacity></div>
+    <div class="modal-panel" x-show="credentials" x-transition>
+      <div class="w-12 h-12 rounded-2xl bg-[var(--success-50)] text-[var(--success)] flex items-center justify-center">{{ icon("lock", "w-6 h-6") }}</div>
+      <h3 class="font-display text-lg font-semibold mt-4">Доступ для «<span x-text="credentials && credentials.name"></span>»</h3>
+      <p class="mt-1.5 text-sm font-semibold text-[var(--danger)]">Пароль показывается только сейчас — сохраните или передайте его кофейне.</p>
+      <div class="mt-5 space-y-3">
+        <template x-for="row in [['Логин', credentials && credentials.login], ['Пароль', credentials && credentials.password]]">
+          <div class="flex items-center gap-3 rounded-2xl bg-[var(--surface-2)] border border-[var(--line)] px-4 py-3">
+            <div class="flex-1 min-w-0">
+              <div class="text-[.68rem] font-extrabold uppercase tracking-wider text-[var(--ink-faint)]" x-text="row[0]"></div>
+              <div class="font-display text-lg font-semibold num select-all break-all" x-text="row[1]"></div>
+            </div>
+            <button class="btn btn-secondary btn-sm" @click="copy(row[1], row[0])">Копировать</button>
+          </div>
+        </template>
+      </div>
+      <div class="mt-6 grid sm:grid-cols-2 gap-3">
+        <button class="btn btn-secondary" @click="copy(credentialsText(), 'Текст доступа')">{{ icon("receipt", "w-4 h-4") }} Скопировать всё</button>
+        <button class="btn btn-primary" @click="credentials = null">Готово</button>
+      </div>
+    </div>
+  </div>
+</template>
+
+{# ---------- Подтверждение блокировки ---------- #}
+<template x-teleport="body">
+  <div x-show="confirmBlock" x-cloak @keydown.escape.window="confirmBlock = null">
+    <div class="modal-backdrop" x-show="confirmBlock" x-transition.opacity @click="confirmBlock = null"></div>
+    <div class="modal-panel" x-show="confirmBlock" x-transition>
+      <div class="w-12 h-12 rounded-2xl bg-[var(--danger-50)] text-[var(--danger)] flex items-center justify-center">{{ icon("lock", "w-6 h-6") }}</div>
+      <h3 class="font-display text-lg font-semibold mt-4">Заблокировать кофейню?</h3>
+      <p class="mt-2 text-[var(--ink-muted)] font-medium">
+        Сотрудники «<b class="text-[var(--ink)]" x-text="confirmBlock && confirmBlock.name"></b>» не смогут войти и оформлять заказы.
+        Уже оформленные заказы останутся в плане цеха. Разблокировать можно в любой момент.
+      </p>
+      <div class="mt-6 flex justify-end gap-3">
+        <button class="btn btn-secondary" @click="confirmBlock = null">Отмена</button>
+        <button class="btn btn-danger" @click="setActive(confirmBlock, false)">Заблокировать</button>
+      </div>
+    </div>
+  </div>
+</template>

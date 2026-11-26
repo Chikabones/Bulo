@@ -1,0 +1,167 @@
+{% extends "admin/layout.html" %}
+{% from "components/icons.html" import icon %}
+{% block title %}Закупка сырья{% endblock %}
+{% block crumb %}Калькулятор закупки сырья{% endblock %}
+{% block scripts %}
+<script defer src="/static/js/admin/production.js?v={{ asset_version }}"></script>{# dateChips #}
+<script defer src="/static/js/admin/procurement.js?v={{ asset_version }}"></script>
+{% endblock %}
+
+{% block content %}
+<div x-data="procurementCalc({ date: '{{ plan_date.isoformat() }}', today: '{{ today.isoformat() }}', safety: {{ default_safety }} })">
+
+  {# ---------- Заголовок ---------- #}
+  <div class="flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between mb-6">
+    <div>
+      <h1 class="font-display text-2xl md:text-[1.75rem] font-semibold leading-tight">Калькулятор закупки сырья</h1>
+      <p class="mt-1.5 text-[var(--ink-muted)] font-medium">Расход по ТТК для всех заказов на <b class="text-[var(--ink)]" x-text="result ? result.date_human : '…'"></b> с учётом склада и запаса</p>
+    </div>
+    <div class="flex flex-wrap items-center gap-2">
+      <div class="tabs">
+        <template x-for="c in chips" :key="c.value">
+          <button class="tab" :class="date === c.value && 'is-active'" @click="date = c.value" x-text="c.label"></button>
+        </template>
+      </div>
+      <input type="date" class="input !h-[46px] !w-auto" x-model="date" aria-label="Дата доставки">
+      <a :href="'/admin/production?date=' + date" class="btn btn-secondary">{{ icon("factory", "w-4 h-4") }} План цеха</a>
+    </div>
+  </div>
+
+  {# ---------- Параметры и итог ---------- #}
+  <div class="grid gap-5 xl:grid-cols-[1fr_1fr_1.15fr] mb-6">
+    <section class="card p-5">
+      <div class="kpi-label">Страховой запас</div>
+      <div class="mt-3 flex flex-wrap items-center gap-2">
+        <template x-for="p in presets" :key="p">
+          <button class="cat-chip" :class="Number(safety) === p && 'is-active'" @click="safety = p" x-text="p ? '+' + p + '%' : '0%'"></button>
+        </template>
+        <div class="relative">
+          <input class="input !h-[38px] w-24 pr-7 text-right num" type="number" min="0" max="50" step="1" x-model="safety" aria-label="Свой процент запаса">
+          <span class="absolute right-3 top-1/2 -translate-y-1/2 text-sm font-bold text-[var(--ink-faint)]">%</span>
+        </div>
+      </div>
+      <p class="mt-3 text-xs font-semibold text-[var(--ink-faint)]">На бой яиц, усушку и непредвиденные дозаказы</p>
+    </section>
+
+    <section class="card p-5">
+      <div class="kpi-label">План на дату</div>
+      <div class="mt-2 flex items-baseline gap-4">
+        <div><span class="kpi-value !text-2xl num" x-text="result ? result.pieces : '—'"></span> <span class="text-sm font-bold text-[var(--ink-muted)]">шт</span></div>
+        <div class="text-sm font-semibold text-[var(--ink-muted)]" x-text="result ? result.orders + ' заказов · ' + result.totals.ingredients + ' видов сырья' : ''"></div>
+      </div>
+      <p class="mt-3 text-sm font-semibold text-[var(--ink-2)]">Сырьё на весь план: <b class="num" x-text="result ? money(result.totals.need_cost) : '—'"></b></p>
+    </section>
+
+    <section class="card kpi-accent p-5 relative overflow-hidden">
+      <div class="kpi-label">Бюджет закупки</div>
+      <div class="font-display text-[2.2rem] leading-tight font-semibold mt-1 num" x-text="result ? money(result.totals.budget) : '—'"></div>
+      <div class="mt-1 text-sm font-semibold text-white/85" x-text="result ? ('докупить ' + result.totals.to_buy_count + ' из ' + result.totals.ingredients + ' позиций') : ''"></div>
+      <div class="absolute right-5 top-5 w-11 h-11 rounded-xl bg-white/20 flex items-center justify-center">{{ icon("basket", "w-5 h-5") }}</div>
+    </section>
+  </div>
+
+  {# ---------- Предупреждение: изделия без ТТК ---------- #}
+  <template x-if="result && result.no_recipe.length">
+    <div class="mb-5 rounded-2xl px-5 py-3.5 bg-[var(--danger-50)] text-[var(--danger)] font-semibold text-sm flex items-start gap-3">
+      {{ icon("alert", "w-5 h-5 shrink-0") }}
+      <span>Нет ТТК — сырьё для этих позиций не посчитано: <b x-text="result.no_recipe.join(', ')"></b>. <a href="/admin/ingredients?tab=cards" class="underline">Заполнить ТТК</a></span>
+    </div>
+  </template>
+
+  {# ---------- Панель над таблицей ---------- #}
+  <div class="flex flex-col sm:flex-row sm:items-center gap-3 mb-3">
+    <label class="flex items-center gap-3 cursor-pointer select-none">
+      <button type="button" class="switch" :class="onlyToBuy && 'on'" @click="onlyToBuy = !onlyToBuy"></button>
+      <span class="text-sm font-bold">Только то, что нужно докупить</span>
+    </label>
+    <div class="sm:ml-auto flex flex-wrap gap-2">
+      <template x-if="dirtyStock">
+        <div class="flex gap-2">
+          <button class="btn btn-ghost btn-sm" @click="resetStock()">Сбросить остатки</button>
+          <button class="btn btn-dark btn-sm" @click="saveStock()" :disabled="saving">{{ icon("check", "w-4 h-4") }} Сохранить остатки на склад</button>
+        </div>
+      </template>
+      <a class="btn btn-secondary btn-sm" :href="exportUrl('xlsx')" @click="warnUnsaved()">{{ icon("receipt", "w-4 h-4") }} Excel</a>
+      <a class="btn btn-dark btn-sm" :href="exportUrl('pdf')" @click="warnUnsaved()">{{ icon("receipt", "w-4 h-4") }} PDF для снабженца</a>
+    </div>
+  </div>
+
+  {# ---------- Таблица расчёта ---------- #}
+  <section class="card overflow-hidden">
+    <div class="overflow-x-auto">
+      <table class="table min-w-[1000px]">
+        <thead>
+          <tr>
+            <th>Сырьё</th><th class="text-right">Расход по ТТК</th><th class="text-right">+ запас</th>
+            <th class="text-right">Нужно</th><th class="text-right">Есть на складе</th>
+            <th class="text-right">Докупить</th><th class="text-right">Цена</th><th class="text-right">Сумма</th>
+          </tr>
+        </thead>
+        <template x-if="loading"><tbody><tr><td colspan="8"><div class="space-y-3 py-2">{% for _ in range(5) %}<div class="skeleton h-9"></div>{% endfor %}</div></td></tr></tbody></template>
+        <template x-for="r in rows" :key="r.ingredient_id">
+            <tbody>
+              <tr class="cursor-pointer" @click="open[r.ingredient_id] = !open[r.ingredient_id]">
+                <td>
+                  <div class="flex items-center gap-2">
+                    <span class="text-[var(--ink-faint)] transition-transform" :class="open[r.ingredient_id] && 'rotate-90'">{{ icon("arrow-right", "w-4 h-4") }}</span>
+                    <span class="font-bold" x-text="r.name"></span>
+                  </div>
+                  <div class="text-xs font-semibold text-[var(--ink-faint)] ml-6" x-text="small(r.usage_small, r.unit) + ' по рецептам'"></div>
+                </td>
+                <td class="text-right num font-semibold whitespace-nowrap" x-text="q(r.base, r.unit) + ' ' + r.unit_label"></td>
+                <td class="text-right num text-sm font-semibold text-[var(--ink-muted)] whitespace-nowrap" x-text="'+' + q(r.safety, r.unit)"></td>
+                <td class="text-right num font-bold whitespace-nowrap" x-text="q(r.need, r.unit) + ' ' + r.unit_label"></td>
+                <td class="text-right" @click.stop>
+                  <div class="inline-flex items-center gap-1.5">
+                    <input class="input !h-9 w-24 text-right num" type="number" min="0" step="0.001"
+                           :class="stock[r.ingredient_id] !== undefined && '!border-[var(--orange)] !bg-[var(--orange-50)]'"
+                           :value="r.stock" @change="setStock(r, $event.target.value)" :aria-label="'Есть на складе: ' + r.name">
+                    <span class="text-xs font-bold text-[var(--ink-faint)] w-4" x-text="r.unit_label"></span>
+                  </div>
+                </td>
+                <td class="text-right whitespace-nowrap">
+                  <span x-show="!r.enough" class="inline-flex h-8 px-3 items-center rounded-lg bg-[var(--orange)] text-white font-extrabold num" x-text="q(r.to_buy, r.unit) + ' ' + r.unit_label"></span>
+                  <span x-show="r.enough" class="badge badge-success">хватает</span>
+                </td>
+                <td class="text-right num text-sm font-semibold text-[var(--ink-muted)] whitespace-nowrap" x-text="money(r.price) + '/' + r.unit_label"></td>
+                <td class="text-right num font-bold whitespace-nowrap" :class="r.enough && 'text-[var(--ink-faint)]'" x-text="money(r.budget, 2)"></td>
+              </tr>
+              {# Разбивка: на какие изделия идёт ингредиент #}
+              <tr x-show="open[r.ingredient_id]" x-cloak class="!bg-[var(--surface-2)]">
+                <td colspan="8" class="!py-3">
+                  <div class="ml-6 grid sm:grid-cols-2 xl:grid-cols-3 gap-x-8 gap-y-2">
+                    <template x-for="b in r.breakdown" :key="b.product">
+                      <div class="flex items-center gap-3 text-sm">
+                        <span class="flex-1 font-semibold truncate" x-text="b.product"></span>
+                        <div class="w-20 h-1.5 rounded-full bg-[var(--line)] overflow-hidden"><div class="h-full bg-[var(--orange)]" :style="'width:' + b.share + '%'"></div></div>
+                        <span class="w-24 text-right num font-bold" x-text="q(b.amount, r.unit) + ' ' + r.unit_label"></span>
+                      </div>
+                    </template>
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+        </template>
+        <tbody x-show="!loading && result && !rows.length" x-cloak>
+          <tr>
+            <td colspan="8" class="!py-14 text-center">
+              <div class="font-bold" x-text="result && result.orders ? 'Всего хватает — закупка не нужна' : 'На эту дату заказов нет'"></div>
+            </td>
+          </tr>
+        </tbody>
+        <tfoot x-show="result && result.rows.length">
+          <tr class="bg-[var(--orange-50)]">
+            <td colspan="7" class="!py-4 font-extrabold">Итого к закупке</td>
+            <td class="text-right font-display text-lg font-semibold num whitespace-nowrap" x-text="result && money(result.totals.budget, 2)"></td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+  </section>
+  <p class="text-xs font-semibold text-[var(--ink-faint)] mt-3">
+    Расход = количество в ТТК ÷ выход × заказано шт × (1 + потери%). Граммы и миллилитры переведены в кг и л.
+    Нужно = расход × (1 + запас%). Докупить = нужно − есть на складе; штучное сырьё округляется вверх.
+    Щёлкните строку, чтобы увидеть, на какие изделия идёт сырьё.
+  </p>
+</div>
+{% endblock %}

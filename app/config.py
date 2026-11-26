@@ -1,0 +1,66 @@
+"""
+Конфигурация приложения BULO.
+
+Все настройки читаются из переменных окружения или файла .env
+(см. .env.example). Благодаря pydantic-settings значения автоматически
+валидируются и приводятся к нужным типам.
+"""
+from functools import lru_cache
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Корень проекта (папка, где лежат app/, seed.py, requirements.txt)
+BASE_DIR = Path(__file__).resolve().parent.parent
+
+
+class Settings(BaseSettings):
+    """Типизированные настройки приложения."""
+
+    model_config = SettingsConfigDict(
+        env_file=BASE_DIR / ".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    # --- Общие ---
+    app_name: str = "BULO B2B"
+    debug: bool = True
+
+    # Секретный ключ для подписи cookie-сессий.
+    # В продакшене ОБЯЗАТЕЛЬНО задать длинное случайное значение в .env
+    secret_key: str = "dev-secret-change-me-in-production-bulo-2026"
+
+    # --- База данных ---
+    # SQLite по умолчанию; для PostgreSQL достаточно указать, например:
+    # DATABASE_URL=postgresql+psycopg://user:pass@localhost:5432/bulo
+    database_url: str = f"sqlite:///{(BASE_DIR / 'bulo.db').as_posix()}"
+
+    # --- Бизнес-параметры (Кыргызстан, Бишкек) ---
+    timezone: str = "Asia/Bishkek"          # UTC+6
+    order_deadline: str = "22:00"           # приём заказов на завтра до 22:00
+    currency_label: str = "сом"             # подпись валюты в интерфейсе
+    currency_code: str = "KGS"              # ISO-код валюты для документов
+
+    # Реквизиты цеха для документов (вымышленные, задаются в .env)
+    supplier_name: str = "ОсОО «Кондитерский цех БУЛО»"
+    supplier_address: str = "г. Бишкек, ул. Ахунбаева, 98"
+    supplier_phone: str = "+996 555 000 777"
+
+    # Время жизни сессии (в секундах) — 14 дней
+    session_max_age: int = 60 * 60 * 24 * 14
+
+    @property
+    def tz(self) -> ZoneInfo:
+        """Объект часового пояса цеха."""
+        return ZoneInfo(self.timezone)
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Возвращает единственный экземпляр настроек (кэшируется)."""
+    return Settings()
+
+
+settings = get_settings()

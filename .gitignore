@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.env
+bulo.db
+bulo.db-shm
+bulo.db-wal
+test_*.db
+
+# Локальные настройки редакторов и инструментов
+.claude/settings.local.json
+.vscode/
+.idea/

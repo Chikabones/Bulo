@@ -1,0 +1,192 @@
+{% extends "admin/layout.html" %}
+{% from "components/ui.html" import page_header %}
+{% from "components/icons.html" import icon %}
+{% block title %}Каталог{% endblock %}
+{% block crumb %}Каталог продукции{% endblock %}
+{% block scripts %}<script defer src="/static/js/admin/products.js?v={{ asset_version }}"></script>{% endblock %}
+
+{% block content %}
+<div x-data="productsAdmin()">
+  {% call page_header("Каталог продукции", "Цены, кратность заказа, себестоимость по ТТК и стоп-лист") %}
+    <button class="btn btn-secondary" @click="switchArchive()">
+      {{ icon("box", "w-4 h-4") }} <span x-text="archived ? 'К активным позициям' : 'Архив'"></span>
+    </button>
+    <button class="btn btn-primary" @click="openCreate()" x-show="!archived">{{ icon("plus", "w-4 h-4") }} Новая позиция</button>
+  {% endcall %}
+
+  {# ---------- Сводка ---------- #}
+  <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4 mb-6" x-show="!archived">
+    <div class="card p-5"><div class="kpi-label">Позиций в каталоге</div><div class="kpi-value text-2xl num" x-text="stats.total"></div></div>
+    <div class="card p-5"><div class="kpi-label">В стоп-листе</div><div class="kpi-value text-2xl num" :class="stats.stop && 'text-[var(--danger)]'" x-text="stats.stop"></div></div>
+    <div class="card p-5"><div class="kpi-label">Средняя маржа</div><div class="kpi-value text-2xl num" x-text="stats.avgMargin.toFixed(1).replace('.', ',') + '%'"></div></div>
+    <div class="card p-5"><div class="kpi-label">Без ТТК</div><div class="kpi-value text-2xl num" :class="stats.noRecipe && 'text-[#8A6100]'" x-text="stats.noRecipe"></div></div>
+  </div>
+
+  {# ---------- Фильтры ---------- #}
+  <div class="card p-4 mb-4 flex flex-col lg:flex-row gap-3 lg:items-center">
+    <div class="relative flex-1">
+      <span class="absolute left-4 top-1/2 -translate-y-1/2 text-[var(--ink-faint)]">{{ icon("search", "w-5 h-5") }}</span>
+      <input class="input pl-12" placeholder="Поиск по названию" x-model.debounce.150ms="search">
+    </div>
+    <select class="input lg:w-56" x-model="cat">
+      <option value="">Все категории</option>
+      <template x-for="c in categories" :key="c.id"><option :value="c.id" x-text="c.name"></option></template>
+    </select>
+    <div class="tabs" x-show="!archived">
+      <button class="tab" :class="avail === 'all' && 'is-active'" @click="avail = 'all'">Все</button>
+      <button class="tab" :class="avail === 'on' && 'is-active'" @click="avail = 'on'">В продаже</button>
+      <button class="tab" :class="avail === 'stop' && 'is-active'" @click="avail = 'stop'">Стоп-лист</button>
+    </div>
+  </div>
+
+  {# ---------- Таблица ---------- #}
+  <section class="card overflow-hidden">
+    <div class="overflow-x-auto">
+      <table class="table min-w-[980px]">
+        <thead>
+          <tr>
+            <th>Позиция</th><th>Категория</th><th class="text-right">Вес</th><th class="text-right">Шаг / мин.</th>
+            <th class="text-right">Цена</th><th class="text-right">Себестоимость</th><th class="text-right">Маржа</th>
+            <th x-text="archived ? '' : 'В продаже'"></th><th class="text-right">Действия</th>
+          </tr>
+        </thead>
+        <tbody>
+          <template x-if="loading">
+            <tr><td colspan="9"><div class="space-y-3 py-2">{% for _ in range(4) %}<div class="skeleton h-10 w-full"></div>{% endfor %}</div></td></tr>
+          </template>
+          <template x-for="p in filtered" :key="p.id">
+            <tr :class="!p.is_available && !archived && 'opacity-60'">
+              <td>
+                <div class="flex items-center gap-3 min-w-[190px]">
+                  <div class="w-12 h-12 rounded-xl overflow-hidden shrink-0" x-html="art(p)"></div>
+                  <div class="min-w-0">
+                    <div class="font-bold" x-text="p.name"></div>
+                    <div class="text-xs font-medium text-[var(--ink-muted)] truncate max-w-[160px]" x-text="p.description"></div>
+                  </div>
+                </div>
+              </td>
+              <td><span class="badge badge-plain bg-[var(--surface-2)] text-[var(--ink-2)]" x-text="p.category"></span></td>
+              <td class="text-right num font-semibold whitespace-nowrap" x-text="p.weight_g + ' г'"></td>
+              <td class="text-right num font-semibold whitespace-nowrap" x-text="p.order_step + ' / ' + p.min_qty + ' шт'"></td>
+              <td class="text-right num font-bold whitespace-nowrap" x-text="money(p.wholesale_price)"></td>
+              <td class="text-right num font-semibold whitespace-nowrap">
+                <span x-show="p.has_recipe" x-text="money2(p.cost)"></span>
+                <a x-show="!p.has_recipe" :href="'/admin/techcards/' + p.id" class="badge badge-honey badge-plain">нет ТТК</a>
+              </td>
+              <td class="text-right">
+                <span x-show="p.has_recipe" class="badge badge-plain num" :class="'margin-' + p.margin_level"
+                      x-text="p.margin_percent.toFixed(1).replace('.', ',') + '%'"></span>
+              </td>
+              <td>
+                <button x-show="!archived" class="switch" :class="p.is_available && 'on'" @click="toggle(p)"
+                        :aria-pressed="p.is_available" :title="p.is_available ? 'Поставить в стоп-лист' : 'Вернуть в продажу'"></button>
+              </td>
+              <td class="text-right whitespace-nowrap">
+                <template x-if="!archived">
+                  <div class="inline-flex gap-1">
+                    <a :href="'/admin/techcards/' + p.id" class="btn btn-ghost btn-sm !px-2.5" title="Технико-технологическая карта (ТТК)">{{ icon("flask", "w-4 h-4") }}</a>
+                    <button class="btn btn-ghost btn-sm !px-2.5" @click="openEdit(p)" title="Изменить">{{ icon("edit", "w-4 h-4") }}</button>
+                    <button class="btn btn-ghost btn-sm text-[var(--ink-faint)] hover:!text-[var(--danger)] hover:!bg-[var(--danger-50)] !px-2.5" @click="confirm = p" title="В архив">{{ icon("box", "w-4 h-4") }}</button>
+                  </div>
+                </template>
+                <template x-if="archived">
+                  <button class="btn btn-secondary btn-sm" @click="restore(p)">Восстановить</button>
+                </template>
+              </td>
+            </tr>
+          </template>
+          <tr x-show="!loading && !filtered.length" x-cloak>
+            <td colspan="9" class="!py-14 text-center">
+              <div class="font-bold" x-text="archived ? 'Архив пуст' : 'Ничего не найдено'"></div>
+              <div class="text-sm font-medium text-[var(--ink-muted)] mt-1" x-show="!archived">Измените фильтры или добавьте новую позицию</div>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+  <p class="text-xs font-semibold text-[var(--ink-faint)] mt-3">
+    Маржа: <span class="badge badge-plain margin-low">&lt; 35%</span> пересмотреть цену ·
+    <span class="badge badge-plain margin-mid">35–50%</span> норма ·
+    <span class="badge badge-plain margin-good">≥ 50%</span> отлично
+  </p>
+
+  {# ---------- Модальное окно: форма позиции ---------- #}
+  <template x-teleport="body">
+    <div x-show="formOpen" x-cloak @keydown.escape.window="formOpen = false">
+      <div class="modal-backdrop" x-show="formOpen" x-transition.opacity @click="formOpen = false"></div>
+      <div class="modal-panel !w-[min(640px,calc(100vw-2rem))]" x-show="formOpen" x-transition>
+        <h3 class="font-display text-lg font-semibold" x-text="editId ? 'Изменить позицию' : 'Новая позиция'"></h3>
+        <form class="mt-5 grid sm:grid-cols-2 gap-4" @submit.prevent="save()" novalidate>
+          <div class="sm:col-span-2">
+            <label class="field-label">Название</label>
+            <input class="input" :class="errors.name && 'is-invalid'" x-model="form.name" maxlength="120" placeholder="Синнабон классический">
+            <p class="field-error" x-show="errors.name" x-text="errors.name"></p>
+          </div>
+          <div>
+            <label class="field-label">Категория</label>
+            <select class="input" :class="errors.category_id && 'is-invalid'" x-model="form.category_id">
+              <template x-for="c in categories" :key="c.id"><option :value="c.id" x-text="c.name" :selected="c.id == form.category_id"></option></template>
+            </select>
+          </div>
+          <div>
+            <label class="field-label">Оптовая цена, сом</label>
+            <input class="input num" :class="errors.wholesale_price && 'is-invalid'" type="number" min="0" step="0.01" x-model="form.wholesale_price">
+            <p class="field-error" x-show="errors.wholesale_price" x-text="errors.wholesale_price"></p>
+            <p class="text-xs font-semibold mt-1.5" x-show="previewMargin !== null"
+               :class="previewMargin < 35 ? 'text-[var(--danger)]' : (previewMargin < 50 ? 'text-[#8A6100]' : 'text-[var(--success)]')"
+               x-text="'Маржа при этой цене: ' + (previewMargin || 0).toFixed(1).replace('.', ',') + '%'"></p>
+          </div>
+          <div>
+            <label class="field-label">Вес, г</label>
+            <input class="input num" :class="errors.weight_g && 'is-invalid'" type="number" min="1" x-model="form.weight_g">
+            <p class="field-error" x-show="errors.weight_g" x-text="errors.weight_g"></p>
+          </div>
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="field-label">Шаг, шт</label>
+              <input class="input num" :class="errors.order_step && 'is-invalid'" type="number" min="1" x-model="form.order_step">
+            </div>
+            <div>
+              <label class="field-label">Мин. партия</label>
+              <input class="input num" :class="errors.min_qty && 'is-invalid'" type="number" min="1" x-model="form.min_qty">
+            </div>
+            <p class="field-error col-span-2 -mt-1" x-show="errors.min_qty || errors.order_step" x-text="errors.min_qty || errors.order_step"></p>
+          </div>
+          <div class="sm:col-span-2">
+            <label class="field-label">Описание и состав</label>
+            <textarea class="input" rows="3" maxlength="1000" x-model="form.description" placeholder="Что внутри, чем отличается — кофейни видят это в каталоге"></textarea>
+          </div>
+          <label class="sm:col-span-2 flex items-center gap-3 cursor-pointer select-none">
+            <button type="button" class="switch" :class="form.is_available && 'on'" @click="form.is_available = !form.is_available"></button>
+            <span class="text-sm font-bold" x-text="form.is_available ? 'Доступна для заказа' : 'В стоп-листе'"></span>
+          </label>
+          <div class="sm:col-span-2 flex justify-end gap-3 pt-2">
+            <button type="button" class="btn btn-secondary" @click="formOpen = false">Отмена</button>
+            <button type="submit" class="btn btn-primary" :disabled="saving" x-text="saving ? 'Сохраняем…' : 'Сохранить'"></button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </template>
+
+  {# ---------- Подтверждение архивации ---------- #}
+  <template x-teleport="body">
+    <div x-show="confirm" x-cloak @keydown.escape.window="confirm = null">
+      <div class="modal-backdrop" x-show="confirm" x-transition.opacity @click="confirm = null"></div>
+      <div class="modal-panel" x-show="confirm" x-transition>
+        <div class="w-12 h-12 rounded-2xl bg-[var(--honey-50)] text-[var(--honey-600)] flex items-center justify-center">{{ icon("box", "w-6 h-6") }}</div>
+        <h3 class="font-display text-lg font-semibold mt-4">Убрать в архив?</h3>
+        <p class="mt-2 text-[var(--ink-muted)] font-medium">
+          «<span class="text-[var(--ink)] font-bold" x-text="confirm && confirm.name"></span>» исчезнет из каталога кофеен.
+          История заказов и накладные сохранятся, позицию можно восстановить.
+        </p>
+        <div class="mt-6 flex justify-end gap-3">
+          <button class="btn btn-secondary" @click="confirm = null">Отмена</button>
+          <button class="btn btn-dark" @click="archive(confirm)">В архив</button>
+        </div>
+      </div>
+    </div>
+  </template>
+</div>
+{% endblock %}

@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% from "components/ui.html" import logo %}
+{% from "components/icons.html" import icon %}
+{% block title %}Ошибка {{ code }}{% endblock %}
+
+{% block body %}
+<div class="min-h-screen flex flex-col items-center justify-center px-6 text-center">
+  <a href="/" class="mb-12">{{ logo(size="lg") }}</a>
+  <div class="font-display text-[5.5rem] leading-none font-semibold bg-gradient-to-br from-[#FFC83D] via-[#F58A2E] to-[#D9550C] bg-clip-text text-transparent">{{ code }}</div>
+  <p class="mt-5 text-lg font-semibold text-[var(--ink-2)] max-w-md">{{ message }}</p>
+  <a href="/" class="btn btn-primary btn-lg mt-8">{{ icon("home", "w-5 h-5") }} В мой кабинет</a>
+</div>
+{% endblock %}

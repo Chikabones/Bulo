@@ -1,0 +1,59 @@
+{# =====================================================================
+   UI-компоненты BULO (Jinja-макросы).
+   {% from "components/ui.html" import status_badge, kpi_card, empty_state, logo %}
+   ===================================================================== #}
+{% from "components/icons.html" import icon %}
+
+{# Бейдж статуса заказа: «Принят», «В цехе», «Готов к отгрузке», «Доставлен», «Отменён» #}
+{% macro status_badge(status) -%}
+<span class="badge badge-{{ status }}">{{ status_labels.get(status, status) }}</span>
+{%- endmacro %}
+
+{# KPI-карточка дашборда #}
+{% macro kpi_card(label, value, icon_name, hint="", accent=False, delay=0) -%}
+<div class="card kpi fade-up {{ 'kpi-accent' if accent }}" style="animation-delay: {{ delay }}ms">
+  <div class="kpi-icon {{ '' if accent else 'bg-[var(--orange-50)] text-[var(--orange)]' }}">{{ icon(icon_name, "w-5 h-5") }}</div>
+  <div class="kpi-label">{{ label }}</div>
+  <div class="kpi-value num">{{ value }}</div>
+  {% if hint %}<div class="mt-2 text-sm font-semibold {{ 'text-white/80' if accent else 'text-[var(--ink-muted)]' }}">{{ hint }}</div>{% endif %}
+</div>
+{%- endmacro %}
+
+{# Пустое состояние: иконка + заголовок + подсказка #}
+{% macro empty_state(title, text="", icon_name="croissant") -%}
+<div class="flex flex-col items-center justify-center text-center py-12 px-6">
+  <div class="w-16 h-16 rounded-2xl bg-[var(--honey-50)] text-[var(--honey-600)] flex items-center justify-center mb-4">{{ icon(icon_name, "w-8 h-8") }}</div>
+  <div class="font-display text-base font-semibold">{{ title }}</div>
+  {% if text %}<p class="mt-1.5 text-sm text-[var(--ink-muted)] max-w-sm">{{ text }}</p>{% endif %}
+  {{ caller() if caller }}
+</div>
+{%- endmacro %}
+
+{# Логотип BULO: знак-булочка + словесный знак #}
+{% macro logo(dark=False, size="md") -%}
+{% set h = "h-9" if size == "md" else ("h-12" if size == "lg" else "h-7") %}
+<span class="inline-flex items-center gap-2.5 select-none">
+  <svg class="{{ h }} w-auto" viewBox="0 0 40 40" aria-hidden="true">
+    <defs>
+      <linearGradient id="bulo-g" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="#FFC83D"/><stop offset=".55" stop-color="#F58A2E"/><stop offset="1" stop-color="#F26A1B"/>
+      </linearGradient>
+    </defs>
+    <rect width="40" height="40" rx="12" fill="url(#bulo-g)"/>
+    {# стилизованная спираль синнабона #}
+    <path d="M20 11.5a8.5 8.5 0 1 0 8.5 8.5 6 6 0 0 0-6-6 4 4 0 0 0-4 4 2 2 0 0 0 2 2" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/>
+  </svg>
+  <span class="font-display font-bold tracking-[.14em] {{ 'text-white' if dark else 'text-[var(--ink)]' }} {{ 'text-2xl' if size == 'lg' else 'text-lg' }}">BULO</span>
+</span>
+{%- endmacro %}
+
+{# Заголовок страницы с подзаголовком и слотом под кнопки справа #}
+{% macro page_header(title, subtitle="") -%}
+<div class="flex flex-col gap-4 md:flex-row md:items-end md:justify-between mb-7">
+  <div>
+    <h1 class="font-display text-2xl md:text-[1.75rem] font-semibold leading-tight">{{ title }}</h1>
+    {% if subtitle %}<p class="mt-1.5 text-[var(--ink-muted)] font-medium">{{ subtitle }}</p>{% endif %}
+  </div>
+  {% if caller %}<div class="flex flex-wrap gap-2">{{ caller() }}</div>{% endif %}
+</div>
+{%- endmacro %}

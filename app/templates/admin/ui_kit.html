@@ -1,0 +1,105 @@
+{% extends "admin/layout.html" %}
+{% from "components/ui.html" import kpi_card, status_badge, empty_state, page_header %}
+{% from "components/icons.html" import icon %}
+{% block title %}Дизайн-система{% endblock %}
+{% block crumb %}Дизайн-система BULO{% endblock %}
+
+{# Витрина компонентов: помогает проверить визуальный язык и показать его на защите #}
+{% block content %}
+{% call page_header("Дизайн-система BULO", "«Тёплая премиальность»: белый и сливочный, эспрессо, оранжевый для действий, медовый для акцентов") %}{% endcall %}
+
+<div class="grid gap-6 xl:grid-cols-2" x-data="{ modal: false }">
+
+  <section class="card p-6">
+    <h2 class="font-display text-base font-semibold mb-4">Палитра · правило 70 / 20 / 10</h2>
+    <div class="grid grid-cols-3 sm:grid-cols-5 gap-3">
+      {% for name, hex in [("Canvas", "#FFFBF5"), ("Surface", "#FFFFFF"), ("Line", "#F0E7DC"), ("Ink", "#1F1A17"), ("Ink muted", "#6B6159"),
+                           ("Orange", "#F26A1B"), ("Orange 600", "#D9550C"), ("Orange 50", "#FFF3EA"), ("Honey", "#FFC83D"), ("Honey 50", "#FFF7DB")] %}
+      <div>
+        <div class="h-16 rounded-2xl border border-[var(--line)]" style="background: {{ hex }}"></div>
+        <div class="mt-2 text-xs font-bold">{{ name }}</div>
+        <div class="text-[.7rem] font-semibold text-[var(--ink-faint)] num">{{ hex }}</div>
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+
+  <section class="card p-6">
+    <h2 class="font-display text-base font-semibold mb-4">Типографика</h2>
+    <div class="font-display text-3xl font-semibold">Unbounded — заголовки</div>
+    <div class="font-display text-2xl font-semibold mt-2 num">12 450 сом</div>
+    <p class="mt-3 text-[var(--ink-2)] font-medium leading-relaxed">Manrope — основной текст интерфейса. Хорошо читается на телефоне у кофейной стойки и в широких таблицах цеха.</p>
+    <p class="mt-1 text-sm text-[var(--ink-muted)] font-medium">Вторичный текст, подписи и подсказки.</p>
+  </section>
+
+  <section class="card p-6">
+    <h2 class="font-display text-base font-semibold mb-4">Кнопки</h2>
+    <div class="flex flex-wrap gap-3">
+      <button class="btn btn-primary">{{ icon("plus", "w-4 h-4") }} Основное действие</button>
+      <button class="btn btn-dark">Тёмная</button>
+      <button class="btn btn-secondary">Вторичная</button>
+      <button class="btn btn-ghost">Прозрачная</button>
+      <button class="btn btn-danger">Удалить</button>
+      <button class="btn btn-primary" disabled>Недоступна</button>
+    </div>
+    <div class="mt-5 flex items-center gap-4">
+      <button class="qty-btn">−</button>
+      <span class="font-display text-xl font-semibold num w-10 text-center">10</span>
+      <button class="qty-btn plus">+</button>
+      <span class="text-sm text-[var(--ink-muted)] font-medium">кнопки количества 48×48 для партнёров</span>
+    </div>
+  </section>
+
+  <section class="card p-6">
+    <h2 class="font-display text-base font-semibold mb-4">Статусы заказов</h2>
+    <div class="flex flex-wrap gap-2.5">
+      {% for s in statuses %}{{ status_badge(s.value) }}{% endfor %}
+    </div>
+    <h3 class="font-bold text-sm mt-6 mb-3">Уведомления и модальное окно</h3>
+    <div class="flex flex-wrap gap-2.5">
+      <button class="btn btn-secondary btn-sm" @click="toast.success('Заказ BULO-261128-0004 принят')">Успех</button>
+      <button class="btn btn-secondary btn-sm" @click="toast.error('Приём заказов на завтра закрыт в 22:00')">Ошибка</button>
+      <button class="btn btn-secondary btn-sm" @click="toast.warning('До закрытия приёма меньше часа')">Предупреждение</button>
+      <button class="btn btn-secondary btn-sm" @click="toast.info('Цена на масло обновлена')">Инфо</button>
+      <button class="btn btn-dark btn-sm" @click="modal = true">Открыть окно</button>
+    </div>
+  </section>
+
+  <section class="card p-6">
+    <h2 class="font-display text-base font-semibold mb-4">Поля ввода</h2>
+    <div class="grid sm:grid-cols-2 gap-4">
+      <div><label class="field-label">Название кофейни</label><input class="input" placeholder="Арча Coffee"></div>
+      <div><label class="field-label">Телефон</label><input class="input is-invalid" value="+996 55"><p class="field-error">Неполный номер телефона</p></div>
+      <div class="sm:col-span-2"><label class="field-label">Комментарий пекарю или курьеру</label><textarea class="input" placeholder="Привезти до 07:30, вход со двора"></textarea></div>
+    </div>
+  </section>
+
+  <section class="space-y-5">
+    <div class="grid sm:grid-cols-2 gap-5">
+      {{ kpi_card("Сумма заказов", "48 900 сом", "coins", "12 заявок", accent=True) }}
+      {{ kpi_card("Единиц выпечки", "326 шт", "croissant", "к выпеканию") }}
+    </div>
+    <div class="card">
+      <div class="p-5 space-y-3">
+        <div class="skeleton h-4 w-2/3"></div><div class="skeleton h-4 w-1/2"></div><div class="skeleton h-10 w-full"></div>
+      </div>
+    </div>
+  </section>
+
+  {# ---------- Модальное окно ---------- #}
+  <template x-teleport="body">
+    <div x-show="modal" x-cloak @keydown.escape.window="modal = false">
+      <div class="modal-backdrop" x-show="modal" x-transition.opacity @click="modal = false"></div>
+      <div class="modal-panel" x-show="modal" x-transition>
+        <div class="w-12 h-12 rounded-2xl bg-[var(--danger-50)] text-[var(--danger)] flex items-center justify-center">{{ icon("alert", "w-6 h-6") }}</div>
+        <h3 class="font-display text-lg font-semibold mt-4">Отменить заказ?</h3>
+        <p class="mt-2 text-[var(--ink-muted)] font-medium">Заказ BULO-261128-0004 на 28 ноября будет отменён. Отменить можно до 22:00.</p>
+        <div class="mt-6 flex gap-3 justify-end">
+          <button class="btn btn-secondary" @click="modal = false">Оставить</button>
+          <button class="btn btn-danger" @click="modal = false; toast.success('Заказ отменён')">Отменить заказ</button>
+        </div>
+      </div>
+    </div>
+  </template>
+</div>
+{% endblock %}

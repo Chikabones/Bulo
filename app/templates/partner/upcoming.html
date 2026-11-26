@@ -1,0 +1,12 @@
+{% extends "partner/layout.html" %}
+{% from "components/icons.html" import icon %}
+{% block title %}{{ title }}{% endblock %}
+
+{% block content %}
+<div class="card hero-warm p-7 sm:p-10 fade-up">
+  <span class="badge badge-honey badge-plain">Этап {{ stage }} из 6</span>
+  <h1 class="font-display text-2xl font-semibold mt-5">{{ title }}</h1>
+  <p class="mt-3 text-[var(--ink-2)] font-medium">{{ description }}</p>
+  <a href="/partner" class="btn btn-primary btn-lg mt-7 w-full sm:w-auto">{{ icon("home", "w-5 h-5") }} На главную</a>
+</div>
+{% endblock %}

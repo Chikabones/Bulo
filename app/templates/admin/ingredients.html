@@ -1,0 +1,157 @@
+{% extends "admin/layout.html" %}
+{% from "components/ui.html" import page_header %}
+{% from "components/icons.html" import icon %}
+{% block title %}Сырьё и ТТК{% endblock %}
+{% block crumb %}Сырьё и технико-технологические карты{% endblock %}
+{% block scripts %}<script defer src="/static/js/admin/ingredients.js?v={{ asset_version }}"></script>{% endblock %}
+
+{% block content %}
+<div x-data="ingredientsAdmin()">
+  {% call page_header("Сырьё и ТТК", "Закупочные цены и остатки сырья, рецептуры и себестоимость изделий") %}
+    <button class="btn btn-primary" @click="openCreate()" x-show="tab === 'raw'">{{ icon("plus", "w-4 h-4") }} Добавить сырьё</button>
+  {% endcall %}
+
+  <div class="flex flex-col sm:flex-row sm:items-center gap-3 mb-5">
+    <div class="tabs">
+      <button class="tab" :class="tab === 'raw' && 'is-active'" @click="tab = 'raw'">Справочник сырья</button>
+      <button class="tab" :class="tab === 'cards' && 'is-active'" @click="tab = 'cards'">Технологические карты</button>
+    </div>
+    <div class="sm:ml-auto text-sm font-semibold text-[var(--ink-muted)]" x-show="tab === 'raw'">
+      Сырьё на складе на сумму <b class="text-[var(--ink)] num" x-text="money(stockValue)"></b>
+    </div>
+  </div>
+
+  {# ================= Справочник сырья ================= #}
+  <section x-show="tab === 'raw'">
+    <div class="card p-4 mb-4">
+      <div class="relative">
+        <span class="absolute left-4 top-1/2 -translate-y-1/2 text-[var(--ink-faint)]">{{ icon("search", "w-5 h-5") }}</span>
+        <input class="input pl-12" placeholder="Поиск сырья: мука, масло, сахар…" x-model.debounce.150ms="search">
+      </div>
+    </div>
+    <div class="card overflow-hidden">
+      <div class="overflow-x-auto">
+        <table class="table min-w-[900px]">
+          <thead>
+            <tr><th>Сырьё</th><th>Ед.</th><th class="text-right">Цена за единицу, сом</th><th class="text-right">Остаток на складе</th>
+                <th class="text-right">Стоимость остатка</th><th>Используется в ТТК</th><th></th></tr>
+          </thead>
+          <tbody>
+            <template x-if="loading"><tr><td colspan="7"><div class="skeleton h-10 w-full"></div></td></tr></template>
+            <template x-for="i in filtered" :key="i.id">
+              <tr>
+                <td class="font-bold" x-text="i.name"></td>
+                <td><span class="badge badge-plain bg-[var(--surface-2)] text-[var(--ink-2)]" x-text="i.unit_label"></span></td>
+                <td class="text-right">
+                  <input class="input !h-10 w-32 text-right num ml-auto" type="number" min="0" step="0.01"
+                         :value="i.price_per_unit" @change="patch(i, 'price_per_unit', $event.target.value)" :aria-label="'Цена ' + i.name">
+                </td>
+                <td class="text-right">
+                  <div class="inline-flex items-center gap-2">
+                    <input class="input !h-10 w-28 text-right num" type="number" min="0" step="0.001"
+                           :value="i.stock_qty" @change="patch(i, 'stock_qty', $event.target.value)" :aria-label="'Остаток ' + i.name">
+                    <span class="text-xs font-bold text-[var(--ink-faint)] w-5" x-text="i.unit_label"></span>
+                  </div>
+                </td>
+                <td class="text-right num font-semibold whitespace-nowrap" x-text="money(i.stock_value)"></td>
+                <td>
+                  <div class="flex flex-wrap gap-1 max-w-[280px]">
+                    <template x-for="n in i.used_in.slice(0, 3)"><span class="badge badge-plain bg-[var(--orange-50)] text-[var(--orange-700)] !h-6 !text-[.7rem]" x-text="n"></span></template>
+                    <span class="text-xs font-bold text-[var(--ink-faint)] self-center" x-show="i.used_in.length > 3" x-text="'+' + (i.used_in.length - 3)"></span>
+                    <span class="text-xs font-semibold text-[var(--ink-faint)]" x-show="!i.used_in.length">не используется</span>
+                  </div>
+                </td>
+                <td class="text-right whitespace-nowrap">
+                  <button class="btn btn-ghost btn-sm" @click="openEdit(i)">Изменить</button>
+                  <button class="btn btn-ghost btn-sm text-[var(--ink-faint)] hover:!text-[var(--danger)] hover:!bg-[var(--danger-50)]" @click="confirmDelete = i" title="Удалить">{{ icon("x", "w-4 h-4") }}</button>
+                </td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+    </div>
+    <p class="text-xs font-semibold text-[var(--ink-faint)] mt-3">Цена и остаток сохраняются сразу после изменения поля. Новая цена мгновенно пересчитывает себестоимость всех изделий.</p>
+  </section>
+
+  {# ================= Технологические карты ================= #}
+  <section x-show="tab === 'cards'" x-cloak>
+    <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+      <template x-for="p in products" :key="p.id">
+        <a :href="'/admin/techcards/' + p.id" class="card card-hover overflow-hidden flex">
+          <div class="w-24 shrink-0" x-html="art(p)"></div>
+          <div class="p-4 flex-1 min-w-0">
+            <div class="flex items-start justify-between gap-2">
+              <div class="font-bold leading-snug" x-text="p.name"></div>
+              <span x-show="p.has_recipe" class="badge badge-plain num shrink-0" :class="'margin-' + p.margin_level" x-text="p.margin_percent.toFixed(1).replace('.', ',') + '%'"></span>
+              <span x-show="!p.has_recipe" class="badge badge-honey badge-plain shrink-0">нет ТТК</span>
+            </div>
+            <div class="text-xs font-semibold text-[var(--ink-muted)] mt-0.5" x-text="p.category + ' · ' + p.weight_g + ' г'"></div>
+            <div class="mt-3 grid grid-cols-2 gap-2 text-sm">
+              <div><div class="text-[.68rem] font-extrabold uppercase text-[var(--ink-faint)]">Цена</div><div class="font-bold num" x-text="money(p.wholesale_price)"></div></div>
+              <div><div class="text-[.68rem] font-extrabold uppercase text-[var(--ink-faint)]">Себестоимость</div><div class="font-bold num" x-text="p.has_recipe ? money(p.cost, 2) : '—'"></div></div>
+            </div>
+          </div>
+        </a>
+      </template>
+    </div>
+  </section>
+
+  {# ---------- Форма сырья ---------- #}
+  <template x-teleport="body">
+    <div x-show="formOpen" x-cloak @keydown.escape.window="formOpen = false">
+      <div class="modal-backdrop" x-show="formOpen" x-transition.opacity @click="formOpen = false"></div>
+      <div class="modal-panel" x-show="formOpen" x-transition>
+        <h3 class="font-display text-lg font-semibold" x-text="editId ? 'Изменить сырьё' : 'Новое сырьё'"></h3>
+        <form class="mt-5 grid gap-4" @submit.prevent="save()" novalidate>
+          <div>
+            <label class="field-label">Название</label>
+            <input class="input" :class="errors.name && 'is-invalid'" x-model="form.name" placeholder="Мука пшеничная в/с">
+            <p class="field-error" x-show="errors.name" x-text="errors.name"></p>
+          </div>
+          <div>
+            <label class="field-label">Единица закупки</label>
+            <select class="input" x-model="form.unit">
+              <template x-for="u in units" :key="u.value"><option :value="u.value" x-text="u.label" :selected="u.value === form.unit"></option></template>
+            </select>
+          </div>
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="field-label">Цена, сом за <span x-text="form.unit === 'kg' ? 'кг' : (form.unit === 'l' ? 'л' : 'шт')"></span></label>
+              <input class="input num" :class="errors.price_per_unit && 'is-invalid'" type="number" min="0" step="0.01" x-model="form.price_per_unit">
+              <p class="field-error" x-show="errors.price_per_unit" x-text="errors.price_per_unit"></p>
+            </div>
+            <div>
+              <label class="field-label">Остаток на складе</label>
+              <input class="input num" :class="errors.stock_qty && 'is-invalid'" type="number" min="0" step="0.001" x-model="form.stock_qty">
+            </div>
+          </div>
+          <div class="flex justify-end gap-3 pt-2">
+            <button type="button" class="btn btn-secondary" @click="formOpen = false">Отмена</button>
+            <button type="submit" class="btn btn-primary" :disabled="saving" x-text="saving ? 'Сохраняем…' : 'Сохранить'"></button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </template>
+
+  {# ---------- Подтверждение удаления ---------- #}
+  <template x-teleport="body">
+    <div x-show="confirmDelete" x-cloak @keydown.escape.window="confirmDelete = null">
+      <div class="modal-backdrop" x-show="confirmDelete" x-transition.opacity @click="confirmDelete = null"></div>
+      <div class="modal-panel" x-show="confirmDelete" x-transition>
+        <div class="w-12 h-12 rounded-2xl bg-[var(--danger-50)] text-[var(--danger)] flex items-center justify-center">{{ icon("alert", "w-6 h-6") }}</div>
+        <h3 class="font-display text-lg font-semibold mt-4">Удалить сырьё?</h3>
+        <p class="mt-2 text-[var(--ink-muted)] font-medium">
+          «<b class="text-[var(--ink)]" x-text="confirmDelete && confirmDelete.name"></b>» будет удалено из справочника.
+          <span x-show="confirmDelete && confirmDelete.used_in.length">Оно используется в ТТК — сначала уберите его из рецептов.</span>
+        </p>
+        <div class="mt-6 flex justify-end gap-3">
+          <button class="btn btn-secondary" @click="confirmDelete = null">Отмена</button>
+          <button class="btn btn-danger" @click="remove(confirmDelete)">Удалить</button>
+        </div>
+      </div>
+    </div>
+  </template>
+</div>
+{% endblock %}
