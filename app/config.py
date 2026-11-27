@@ -10,6 +10,7 @@ from functools import lru_cache
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Корень проекта (папка, где лежат app/, seed.py, requirements.txt)
@@ -53,6 +54,20 @@ class Settings(BaseSettings):
     session_max_age: int = 60 * 60 * 24 * 14
     # Cookie сессии только по HTTPS — обязательно включить на сервере с сертификатом
     session_https_only: bool = False
+
+    @field_validator("database_url")
+    @classmethod
+    def _normalize_database_url(cls, v: str) -> str:
+        """
+        Облачные PostgreSQL (Render, Railway, Heroku) выдают адрес вида postgres://… или
+        postgresql://… — SQLAlchemy понимает это как драйвер psycopg2, которого в проекте нет.
+        Приводим к установленному драйверу psycopg 3; явно указанный драйвер не трогаем.
+        """
+        v = v.strip()
+        for prefix in ("postgres://", "postgresql://"):
+            if v.startswith(prefix):
+                return "postgresql+psycopg://" + v[len(prefix):]
+        return v
 
     @property
     def tz(self) -> ZoneInfo:

@@ -129,6 +129,42 @@ Remove-Item Env:TEST_DATABASE_URL; docker rm -f bulo_pg_test
 - изменяющие запросы к API принимаются только в JSON (защита от CSRF), cookie `HttpOnly` + `SameSite=Lax`;
 - заголовки `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`; `/docs` открыта только руководству.
 
+## Быстрый запуск в облаке (Render / Railway)
+
+Без своего сервера: HTTPS-адрес и управляемая PostgreSQL выдаются платформой. В корне уже лежат `render.yaml` (Render Blueprint), `railway.toml` и `Procfile`. При каждом старте выполняется `alembic upgrade head`, затем запускается **один** процесс uvicorn с `--proxy-headers`. Адрес базы `postgres://…` или `postgresql://…`, который выдаёт платформа, приложение само приводит к `postgresql+psycopg://…`.
+
+**Render**
+
+1. [dashboard.render.com](https://dashboard.render.com) → **New → Blueprint** → подключите GitHub и выберите репозиторий `Chikabones/Bulo` (ветка `main`) → **Apply**. Render создаст базу `bulo-db` и веб-сервис `bulo`. `SECRET_KEY` сгенерируется сам, а `DEBUG=false`, `SESSION_HTTPS_ONLY=true`, `TIMEZONE=Asia/Bishkek` и `ORDER_DEADLINE=22:00` уже заданы.
+2. Дождитесь статуса **Live** и проверьте `https://<имя>.onrender.com/health` → `{"status":"ok"}`.
+3. Создайте аккаунт гендиректора, **один раз**: сервис `bulo` → **Shell** →
+   ```bash
+   python seed.py --init --login boss --name "Имя Фамилия"
+   ```
+   На бесплатном тарифе Shell нет. Тогда выполните ту же команду со своего компьютера: в базе `bulo-db` → **Connect** скопируйте *External Database URL* и запустите:
+   ```powershell
+   $env:DEBUG="false"; $env:SECRET_KEY="x"*40; $env:DATABASE_URL="<External Database URL>"
+   .venv\Scripts\python.exe seed.py --init --login boss --name "Имя Фамилия"
+   ```
+4. Сохраните напечатанный пароль: он показывается **один раз**. Войдите на `https://<имя>.onrender.com/login` под логином `boss`, откроется `/admin`.
+
+Тариф `free` подходит только для проверки: веб-сервис засыпает через 15 минут без запросов, а бесплатная база удаляется через 30 дней. Для работы смените план в `render.yaml` или в панели (web `starter`, база `basic`).
+
+**Railway**
+
+1. [railway.com](https://railway.com) → **New Project → Deploy from GitHub repo** → `Chikabones/Bulo`. В том же проекте: **+ Create → Database → PostgreSQL**.
+2. Сервис `Bulo` → **Variables** → добавьте:
+   ```
+   DATABASE_URL=${{Postgres.DATABASE_URL}}
+   SECRET_KEY=<python -c "import secrets; print(secrets.token_urlsafe(48))">
+   DEBUG=false
+   SESSION_HTTPS_ONLY=true
+   TIMEZONE=Asia/Bishkek
+   ORDER_DEADLINE=22:00
+   ```
+3. **Settings → Networking → Generate Domain**, чтобы получить HTTPS-адрес `https://<имя>.up.railway.app`.
+4. Один раз создайте аккаунт гендиректора. Можно через Railway CLI: `railway link`, затем `railway ssh`, затем `python seed.py --init --login boss --name "Имя Фамилия"`. Можно и с компьютера, как для Render, подставив `DATABASE_PUBLIC_URL` базы Postgres. Сохраните одноразовый пароль и войдите на `/login`.
+
 ## Публикация на сервере
 
 Проверено в боевом режиме: `DEBUG=false` + PostgreSQL 15 + `seed.py --init` + uvicorn (cookie `Secure; HttpOnly; SameSite=Lax`, HSTS, демо-пароли не подходят).

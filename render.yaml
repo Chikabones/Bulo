@@ -1,0 +1,42 @@
+# Render Blueprint: веб-сервис BULO + управляемая PostgreSQL.
+# Render → New → Blueprint → репозиторий Chikabones/Bulo → Apply.
+# HTTPS-адрес вида https://bulo-XXXX.onrender.com выдаётся автоматически.
+
+databases:
+  - name: bulo-db
+    databaseName: bulo
+    user: bulo
+    plan: free            # бесплатная база Render живёт 30 дней — для работы выберите basic
+    region: frankfurt     # ближайший к Бишкеку регион
+    postgresMajorVersion: "16"
+
+services:
+  - type: web
+    name: bulo
+    runtime: python
+    plan: free            # free засыпает через 15 мин без запросов; для работы — starter
+    region: frankfurt
+    branch: main
+    autoDeploy: true
+    buildCommand: pip install -r requirements.txt
+    # Миграции при каждом старте (идемпотентно), затем РОВНО ОДИН процесс uvicorn (без --workers):
+    # счётчик неудачных входов хранится в памяти процесса.
+    startCommand: alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips="*"
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      - key: DATABASE_URL           # postgres://… приводится к postgresql+psycopg:// в app/config.py
+        fromDatabase:
+          name: bulo-db
+          property: connectionString
+      - key: SECRET_KEY
+        generateValue: true         # случайный ключ, генерирует Render
+      - key: DEBUG
+        value: "false"
+      - key: SESSION_HTTPS_ONLY
+        value: "true"
+      - key: TIMEZONE
+        value: Asia/Bishkek
+      - key: ORDER_DEADLINE
+        value: "22:00"

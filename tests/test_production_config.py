@@ -42,6 +42,27 @@ def test_prod_warns_without_https_only(monkeypatch):
     assert s.session_https_only is True and s.debug is False
 
 
+@pytest.mark.parametrize("raw, expected", [
+    # Render / Heroku
+    ("postgres://u:p@dpg-abc.frankfurt-postgres.render.com/bulo",
+     "postgresql+psycopg://u:p@dpg-abc.frankfurt-postgres.render.com/bulo"),
+    # Railway, с параметрами и пробелами вокруг
+    ("  postgresql://u:p@db.railway.internal:5432/railway?sslmode=require \n",
+     "postgresql+psycopg://u:p@db.railway.internal:5432/railway?sslmode=require"),
+    # уже с драйвером и SQLite — без изменений
+    ("postgresql+psycopg://u:p@localhost:5432/bulo", "postgresql+psycopg://u:p@localhost:5432/bulo"),
+    ("postgresql+psycopg2://u:p@localhost/bulo", "postgresql+psycopg2://u:p@localhost/bulo"),
+    ("sqlite:///./bulo.db", "sqlite:///./bulo.db"),
+])
+def test_cloud_database_url_is_normalized(monkeypatch, raw, expected):
+    from sqlalchemy.engine import make_url
+    monkeypatch.setenv("DATABASE_URL", raw)
+    s = config.Settings(_env_file=None)
+    assert s.database_url == expected
+    if expected.startswith("postgresql+psycopg://"):
+        assert make_url(s.database_url).get_dialect().driver == "psycopg"
+
+
 def test_timezone_is_bishkek():
     assert config.settings.timezone == "Asia/Bishkek" and config.settings.order_deadline == "22:00"
 
