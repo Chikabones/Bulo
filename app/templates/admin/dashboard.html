@@ -28,6 +28,7 @@
 
 {% block content %}
 {% call page_header("Здравствуйте, " ~ user.full_name.split(' ')[0], "Сводка по заказам на " ~ (kpi.delivery_date|date_full)) %}
+  <a href="/admin/tomorrow" class="btn btn-secondary">{{ icon("calendar", "w-4 h-4") }} Заказы на завтра</a>
   <a href="/admin/production" class="btn btn-secondary">{{ icon("factory", "w-4 h-4") }} План цеха</a>
   <a href="/admin/procurement" class="btn btn-primary">{{ icon("basket", "w-4 h-4") }} Закупка сырья</a>
 {% endcall %}
@@ -166,7 +167,7 @@
       <h2 class="font-display text-base font-semibold">Заказы на {{ kpi.delivery_date|date_human }}</h2>
       <p class="text-sm text-[var(--ink-muted)] font-medium mt-0.5">Поступившие заявки кофеен</p>
     </div>
-    <a href="/admin/production" class="link text-sm">Производственный план →</a>
+    <a href="/admin/tomorrow" class="link text-sm">Все точки и лента событий →</a>
   </div>
   {% if orders %}
   <div class="overflow-x-auto">

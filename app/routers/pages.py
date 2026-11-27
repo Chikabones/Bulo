@@ -37,6 +37,7 @@ router = APIRouter(include_in_schema=False)
 STAFF, MGMT = "staff", "mgmt"
 ADMIN_NAV = [
     ("/admin", "Дашборд", "dashboard", MGMT),
+    ("/admin/tomorrow", "Заказы на завтра", "calendar", STAFF),
     ("/admin/production", "Производство", "factory", STAFF),
     ("/admin/procurement", "Закупка сырья", "basket", STAFF),
     ("/admin/write-offs", "Списания", "box", STAFF),
@@ -158,6 +159,13 @@ def admin_techcard(product_id: int, request: Request, user: User = Depends(requi
 
 
 # ============================= Цех + руководство =============================
+
+@router.get("/admin/tomorrow", response_class=HTMLResponse)
+def admin_tomorrow(request: Request, user: User = Depends(require_staff)):
+    """Заказ на завтра: все точки по сетям, статусы, сводка по позициям, лента событий."""
+    return templates.TemplateResponse(request, "admin/tomorrow.html", _admin_ctx(
+        request, user, "/admin/tomorrow", plan_date=_plan_date(request), today=now_local().date()))
+
 
 @router.get("/admin/production", response_class=HTMLResponse)
 def admin_production(request: Request, user: User = Depends(require_staff)):

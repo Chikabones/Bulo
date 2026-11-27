@@ -20,7 +20,7 @@ from app.database import get_db
 from app.models import WRITE_OFF_REASON_LABELS, Category, Order, OrderStatus, Product, User
 from app.schemas.order import OrderCancel, OrderCreate, OrderUpdate
 from app.schemas.org import ActiveIn, BranchIn, UserCreate, WriteOffCreate
-from app.services import order_service, org_service, scope, writeoff_service
+from app.services import order_service, org_service, scope, tomorrow_service, writeoff_service
 
 router = APIRouter(prefix="/api/app", tags=["Кофейня"], dependencies=[Depends(require_client)])
 
@@ -94,6 +94,11 @@ def delivery_dates(branch_id: int | None = None, extra: date | None = None,
     return {"branch_id": branch.id, "branch_active": branch.is_active,
             "horizon_days": order_service.BOOKING_HORIZON_DAYS,
             "dates": order_service.booking_dates(db, branch.id, extra)}
+
+
+@router.get("/tomorrow", summary="Заказ на завтра по своим точкам (бариста — свой филиал, управляющий — сеть)")
+def tomorrow(user: User = Depends(require_client), db: Session = Depends(get_db)):
+    return tomorrow_service.branch_overview(db, user)
 
 
 @router.get("/orders", summary="Мои заявки: история со статусами")

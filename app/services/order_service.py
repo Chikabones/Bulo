@@ -31,6 +31,10 @@ BOOKING_HORIZON_DAYS = 60
 # Сколько ближайших дат показывать кнопками (остальные — через календарь)
 QUICK_DATES = 7
 
+# Пометка в журнале статусов для правки состава (from_status == to_status == «Принят»).
+# По ней лента событий отличает правку от смены статуса и не плодит дубли.
+UPDATE_NOTE = "Состав заказа обновлён"
+
 # Ошибка бизнес-правила (историческое имя в модуле заказов)
 OrderError = ServiceError
 
@@ -233,6 +237,7 @@ def update_order(db: Session, user: User, order: Order, data: OrderUpdate) -> Or
     order.comment = data.comment
     order.recalc_totals()
     order.updated_at = utcnow()
+    _log(order, OrderStatus.ACCEPTED, OrderStatus.ACCEPTED, user, UPDATE_NOTE)
     db.commit()
     db.refresh(order)
     return order

@@ -94,6 +94,22 @@
     <button class="btn btn-secondary btn-sm" @click="repeatLast()" :disabled="!canEdit">{{ icon("repeat", "w-4 h-4") }} <span class="hidden sm:inline">Повторить прошлый</span><span class="sm:hidden">Повторить</span></button>
   </div>
 
+  {# ---------- Заказ на завтра по точкам сети (только управляющий) ---------- #}
+  <div x-data="tomorrowStrip()" x-show="data" class="mt-4 card p-3.5 fade-up">
+    <div class="flex items-center justify-between text-sm font-bold">
+      <span>Заказ на завтра, <span x-text="data && data.date_human"></span></span>
+      <span class="num text-[var(--ink-muted)]" x-text="data ? 'отправили ' + data.sent + ' из ' + data.total : ''"></span>
+    </div>
+    <div class="mt-2.5 flex flex-wrap gap-2">
+      <template x-for="b in (data ? data.branches : [])" :key="b.branch_id">
+        <button class="badge cursor-pointer" @click="pick(b)"
+                :class="b.order ? 'badge-' + b.order.status : (b.state === 'overdue' ? 'badge-cancelled' : 'badge-honey')"
+                :title="b.order ? b.order.number + ' · ' + b.order.status_label : 'Заказ ещё не отправлен'"
+                x-text="b.branch + (b.order ? ' · ' + b.order.status_label : ' · не отправлен')"></button>
+      </template>
+    </div>
+  </div>
+
   {# ---------- Выбор даты доставки ---------- #}
   <div class="mt-5 -mx-4 px-4 sm:mx-0 sm:px-0 overflow-x-auto no-scrollbar">
     <div class="flex gap-2.5 min-w-max pb-1">

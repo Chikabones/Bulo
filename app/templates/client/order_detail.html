@@ -93,7 +93,7 @@
         <li class="relative pl-7 {{ 'pb-5' if not loop.last }}">
           {% if not loop.last %}<span class="absolute left-[7px] top-4 bottom-0 w-px bg-[var(--line-strong)]"></span>{% endif %}
           <span class="absolute left-0 top-1 w-[15px] h-[15px] rounded-full border-[3px] {{ 'border-[var(--orange)] bg-white' if loop.last else 'border-[var(--line-strong)] bg-white' }}"></span>
-          <div class="text-sm font-bold">{{ status_labels.get(h.to_status, h.to_status) }}</div>
+          <div class="text-sm font-bold">{{ "Заказ изменён" if h.from_status == h.to_status else status_labels.get(h.to_status, h.to_status) }}</div>
           <div class="text-xs font-semibold text-[var(--ink-muted)] num">
             {{ h.changed_at|dt }}{% if h.changed_by %} · {{ 'цех BULO' if h.changed_by.is_admin else h.changed_by.full_name }}{% endif %}
           </div>

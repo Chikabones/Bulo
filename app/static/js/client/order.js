@@ -257,6 +257,9 @@ document.addEventListener('alpine:init', () => {
       } catch (e) {
         toast.error(e.message);
         this.submitting = false;
+        // Заказ на эту дату уже есть (например, отправлен с другого телефона) — открываем его
+        // на редактирование вместо второго заказа: дублей на одну дату не бывает.
+        if (e.status === 409 && !this.editingOrder) await this.loadDates(this.selectedDate);
       }
     },
     async cancelOrder() {
@@ -274,5 +277,18 @@ document.addEventListener('alpine:init', () => {
     money: (v) => fmt.money(v),
     stepHint(p) { return p.order_step === 1 ? `от ${p.min_qty} шт` : `кратно ${p.order_step} шт · от ${p.min_qty}`; },
     art(p) { return bakeryArt(p.category_slug, p.color); },
+  }));
+
+  /**
+   * Полоса «Заказ на завтра» для управляющего сети: какие точки уже отправили заказ.
+   * Клик по точке переключает филиал (дата остаётся выбранной в конструкторе).
+   */
+  Alpine.data('tomorrowStrip', () => ({
+    data: null,
+    async init() {
+      if (!Alpine.store('branch').isManager) return;
+      try { this.data = await api.get('/api/app/tomorrow'); } catch (e) { /* полоса необязательна */ }
+    },
+    pick(b) { Alpine.store('branch').set(b.branch_id); },
   }));
 });

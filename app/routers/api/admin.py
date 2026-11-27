@@ -24,7 +24,7 @@ from app.schemas.admin import (
 )
 from app.schemas.org import ActiveIn, BranchIn, NetworkIn, UserCreate, UserUpdate
 from app.services import catalog_service as cs
-from app.services import org_service, procurement_service, production_service, writeoff_service
+from app.services import org_service, procurement_service, production_service, tomorrow_service, writeoff_service
 
 router = APIRouter(prefix="/api/admin", tags=["Цех и руководство"], dependencies=[Depends(require_staff)])
 mgmt = [Depends(require_management)]
@@ -35,6 +35,12 @@ mgmt = [Depends(require_management)]
 @router.get("/production", summary="Производственный план на дату доставки")
 def production(date: date_type, db: Session = Depends(get_db)):
     return production_service.plan(db, date)
+
+
+@router.get("/tomorrow", summary="Заказ на завтра: все точки, статусы, сводка и лента событий")
+def tomorrow(date: date_type | None = None, user: User = Depends(require_staff), db: Session = Depends(get_db)):
+    """По умолчанию — завтра по Бишкеку. Суммы в сомах видит только руководство."""
+    return tomorrow_service.overview(db, user, date)
 
 
 @router.get("/branch-status", summary="Кто отправил заказ на дату, кто нет, кто просрочил")
