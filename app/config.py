@@ -5,6 +5,7 @@
 (см. .env.example). Благодаря pydantic-settings значения автоматически
 валидируются и приводятся к нужным типам.
 """
+import warnings
 from functools import lru_cache
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -69,6 +70,11 @@ def get_settings() -> Settings:
     # Защита от публикации с «учебным» ключом: в боевом режиме (DEBUG=false) нужен свой SECRET_KEY
     if not s.debug and (s.secret_key == DEFAULT_SECRET or len(s.secret_key) < 32):
         raise RuntimeError("Задайте в .env длинный случайный SECRET_KEY (минимум 32 символа) для DEBUG=false")
+    if not s.debug and not s.session_https_only:
+        # Не падаем (сайт можно проверить и по http в закрытой сети), но громко предупреждаем:
+        # без Secure-флага cookie сессии может уйти по незашифрованному каналу.
+        warnings.warn("DEBUG=false без SESSION_HTTPS_ONLY=true: на сервере с HTTPS включите SESSION_HTTPS_ONLY=true",
+                      RuntimeWarning, stacklevel=2)
     return s
 
 

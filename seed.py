@@ -1,8 +1,14 @@
 """
 Наполнение базы тестовыми данными BULO (Бишкек).
 
-    python seed.py          — применить миграции и заполнить БД, если она пустая
+    python seed.py          — применить миграции и заполнить БД демо-данными, если она пустая
     python seed.py --reset  — удалить все данные и заполнить заново
+    python seed.py --init --login boss --name "Имя Фамилия"
+                            — БОЕВОЙ запуск: только миграции, справочники (категории, настройки)
+                              и аккаунт гендиректора со случайным паролем (показывается один раз)
+
+Демо-данные и --reset работают только при DEBUG=true: на сервере (DEBUG=false) они запрещены,
+чтобы в боевую базу не попали тестовые аккаунты с известными паролями.
 
 Создаётся:
   • руководство и цех: гендиректор, заместитель, сотрудник цеха;
@@ -28,7 +34,7 @@ from sqlalchemy.orm import Session
 
 from app.config import BASE_DIR, settings
 from app.core.deadline import deadline_for, now_local
-from app.core.security import hash_password
+from app.core.security import generate_password, hash_password
 from app.database import SessionLocal, engine
 from app.models import (
     AppSetting,
@@ -372,7 +378,65 @@ def seed(db: Session) -> None:
     db.commit()
 
 
+def _ensure_reference_data(db: Session) -> None:
+    """Справочники, без которых нельзя завести каталог: настройки и категории (идемпотентно)."""
+    for key, value in {"order_deadline": settings.order_deadline, "default_safety_percent": "5",
+                       "currency": settings.currency_label, "timezone": settings.timezone}.items():
+        if db.get(AppSetting, key) is None:
+            db.add(AppSetting(key=key, value=value))
+    existing = set(db.scalars(select(Category.slug)))
+    for i, (slug, name, color) in enumerate(CATEGORIES):
+        if slug not in existing:
+            db.add(Category(slug=slug, name=name, accent_color=color, sort_order=i))
+    db.flush()
+
+
+def bootstrap_production(db: Session, login: str, full_name: str) -> str:
+    """
+    Боевой старт: справочники + аккаунт гендиректора со случайным паролем.
+    Возвращает пароль (показать один раз). Демо-сетей, заказов и тестовых аккаунтов не создаёт.
+    """
+    login = (login or "").strip().lower()
+    if len(login) < 3 or not login.replace("_", "").replace(".", "").isalnum():
+        raise ValueError("Логин: минимум 3 символа, латиница, цифры, «_» или «.»")
+    if len((full_name or "").strip()) < 2:
+        raise ValueError("Укажите имя гендиректора: --name \"Имя Фамилия\"")
+    if db.scalar(select(User).where(User.login == login)) is not None:
+        raise ValueError(f"Логин «{login}» уже занят")
+    _ensure_reference_data(db)
+    password = generate_password(14)
+    db.add(User(login=login, password_hash=hash_password(password), role=UserRole.DIRECTOR,
+                full_name=full_name.strip()))
+    db.commit()
+    return password
+
+
+def _arg(name: str) -> str | None:
+    if name in sys.argv:
+        i = sys.argv.index(name)
+        return sys.argv[i + 1] if i + 1 < len(sys.argv) else None
+    return None
+
+
 def main() -> None:
+    if "--init" in sys.argv:
+        print("• Применяю миграции…")
+        run_migrations()
+        with SessionLocal() as db:
+            try:
+                password = bootstrap_production(db, _arg("--login") or "director", _arg("--name") or "")
+            except ValueError as e:
+                raise SystemExit(f"✗ {e}")
+        print("✓ Справочники созданы, аккаунт гендиректора готов. Пароль показывается ОДИН раз:")
+        print(f"    логин:  {(_arg('--login') or 'director').strip().lower()}")
+        print(f"    пароль: {password}")
+        print("  Сети, филиалы, каталог и остальные аккаунты заведите в интерфейсе /admin.")
+        return
+
+    if not settings.debug:
+        raise SystemExit("✗ DEBUG=false: демо-данные и --reset на сервере запрещены. "
+                         "Для боевой базы: python seed.py --init --login <логин> --name \"Имя Фамилия\"")
+
     reset = "--reset" in sys.argv
     if reset:
         print("• Очищаю базу данных…")

@@ -14,9 +14,12 @@ from pathlib import Path
 
 import pytest
 
-# Путь к временной БД задаём ДО импорта приложения (engine создаётся при импорте)
+# Путь к временной БД задаём ДО импорта приложения (engine создаётся при импорте).
+# По умолчанию — временный SQLite. Для прогона на PostgreSQL задайте TEST_DATABASE_URL
+# (ОТДЕЛЬНАЯ тестовая база: все её таблицы будут удалены), например:
+#   TEST_DATABASE_URL=postgresql+psycopg://bulo:bulo_test@127.0.0.1:55432/bulo_test
 _TMP_DB = Path(tempfile.gettempdir()) / "bulo_test.db"
-os.environ["DATABASE_URL"] = f"sqlite:///{_TMP_DB.as_posix()}"
+os.environ["DATABASE_URL"] = os.environ.get("TEST_DATABASE_URL") or f"sqlite:///{_TMP_DB.as_posix()}"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from fastapi.testclient import TestClient  # noqa: E402
