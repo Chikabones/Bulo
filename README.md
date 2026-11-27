@@ -141,9 +141,12 @@ Remove-Item Env:TEST_DATABASE_URL; docker rm -f bulo_pg_test
    ```bash
    python seed.py --init --login boss --name "Имя Фамилия"
    ```
-   На бесплатном тарифе Shell нет. Тогда выполните ту же команду со своего компьютера: в базе `bulo-db` → **Connect** скопируйте *External Database URL* и запустите:
+   На бесплатном тарифе Shell нет. Тогда выполните ту же команду со своего компьютера: в базе `bulo-db` → **Connect** скопируйте *External Database URL*. Перед запуском **обязательно** задайте в том же окне PowerShell все три переменные, иначе скрипт откажется запускаться в боевом режиме:
+   - `$env:DEBUG="false"` включает боевой режим, как на сервере;
+   - `$env:SECRET_KEY=("x" * 40)` нужен потому, что при `DEBUG=false` ключ короче 32 символов или стандартный ключ не принимается. Ключ нужен только для этого запуска, серверный ключ Render он не меняет;
+   - `$env:DATABASE_URL="<External Database URL>"` указывает на базу Render. Без этой переменной аккаунт создастся в локальной базе, а не на сервере.
    ```powershell
-   $env:DEBUG="false"; $env:SECRET_KEY="x"*40; $env:DATABASE_URL="<External Database URL>"
+   $env:DEBUG="false"; $env:SECRET_KEY=("x" * 40); $env:DATABASE_URL="<External Database URL>"
    .venv\Scripts\python.exe seed.py --init --login boss --name "Имя Фамилия"
    ```
 4. Сохраните напечатанный пароль: он показывается **один раз**. Войдите на `https://<имя>.onrender.com/login` под логином `boss`, откроется `/admin`.
