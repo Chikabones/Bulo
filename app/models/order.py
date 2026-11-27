@@ -22,24 +22,24 @@ from app.models.base import ORDER_STATUS_LABELS, OrderStatus, TimestampMixin, ut
 
 if TYPE_CHECKING:
     from app.models.catalog import Product
-    from app.models.partner import Partner
+    from app.models.network import Branch
     from app.models.user import User
 
 _STATUS_CHECK = "status IN ('accepted', 'in_production', 'ready', 'delivered', 'cancelled')"
 
 
 class Order(TimestampMixin, Base):
-    """Заявка кофейни на дату доставки."""
+    """Заявка филиала на дату доставки."""
 
     __tablename__ = "orders"
     __table_args__ = (
         CheckConstraint(_STATUS_CHECK, name="status_valid"),
         Index("ix_orders_delivery_date_status", "delivery_date", "status"),
-        # Бизнес-правило: у кофейни максимум ОДИН неотменённый заказ на дату.
+        # Бизнес-правило: у филиала максимум ОДИН неотменённый заказ на дату.
         # Частичный уникальный индекс поддерживают и SQLite, и PostgreSQL.
         Index(
-            "uq_orders_partner_date_active",
-            "partner_id",
+            "uq_orders_branch_date_active",
+            "branch_id",
             "delivery_date",
             unique=True,
             sqlite_where=text("status != 'cancelled'"),
@@ -49,8 +49,8 @@ class Order(TimestampMixin, Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     number: Mapped[str] = mapped_column(String(24), unique=True, nullable=False)  # BULO-261128-0012
-    partner_id: Mapped[int] = mapped_column(
-        ForeignKey("partners.id", ondelete="RESTRICT"), index=True, nullable=False
+    branch_id: Mapped[int] = mapped_column(
+        ForeignKey("branches.id", ondelete="RESTRICT"), index=True, nullable=False
     )
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     delivery_date: Mapped[date] = mapped_column(Date, index=True, nullable=False)
@@ -60,7 +60,7 @@ class Order(TimestampMixin, Base):
     total_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"))
     cancel_reason: Mapped[str | None] = mapped_column(String(255))
 
-    partner: Mapped["Partner"] = relationship(back_populates="orders")
+    branch: Mapped["Branch"] = relationship(back_populates="orders")
     created_by: Mapped["User | None"] = relationship()
     items: Mapped[list["OrderItem"]] = relationship(
         back_populates="order", cascade="all, delete-orphan", order_by="OrderItem.id"

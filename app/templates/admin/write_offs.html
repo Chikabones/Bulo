@@ -1,0 +1,115 @@
+{% extends "admin/layout.html" %}
+{% from "components/icons.html" import icon %}
+{% block title %}Списания{% endblock %}
+{% block crumb %}Списания по точкам{% endblock %}
+{% block scripts %}<script defer src="/static/js/admin/write_offs.js?v={{ asset_version }}"></script>{% endblock %}
+
+{% block content %}
+<div x-data="writeOffsReport({ today: '{{ today.isoformat() }}' })">
+  <div class="flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between mb-6">
+    <div>
+      <h1 class="font-display text-2xl md:text-[1.75rem] font-semibold leading-tight">Списания по точкам</h1>
+      <p class="mt-1.5 text-[var(--ink-muted)] font-medium">Что и почему списали кофейни: <b class="text-[var(--ink)]" x-text="data ? data.period_human : '…'"></b></p>
+    </div>
+    <div class="flex gap-2">
+      <a class="btn btn-secondary" :href="exportUrl('xlsx')" @click="toast.info('Документ формируется…', 2500)">{{ icon("receipt", "w-4 h-4") }} Excel</a>
+      <a class="btn btn-dark" :href="exportUrl('pdf')" @click="toast.info('Документ формируется…', 2500)">{{ icon("receipt", "w-4 h-4") }} PDF</a>
+    </div>
+  </div>
+
+  {# ---------- Фильтры ---------- #}
+  <section class="card p-4 mb-5 flex flex-col xl:flex-row gap-3 xl:items-end">
+    <div>
+      <div class="field-label">Период</div>
+      <div class="tabs">
+        <button class="tab" :class="period === 'today' && 'is-active'" @click="setPeriod('today')">Сегодня</button>
+        <button class="tab" :class="period === 'yesterday' && 'is-active'" @click="setPeriod('yesterday')">Вчера</button>
+        <button class="tab" :class="period === 'week' && 'is-active'" @click="setPeriod('week')">7 дней</button>
+        <button class="tab" :class="period === 'month' && 'is-active'" @click="setPeriod('month')">30 дней</button>
+      </div>
+    </div>
+    <div class="grid grid-cols-2 gap-2">
+      <div><label class="field-label">С</label><input type="date" class="input !h-[46px]" x-model="dateFrom" @change="period = 'custom'; load()"></div>
+      <div><label class="field-label">По</label><input type="date" class="input !h-[46px]" x-model="dateTo" @change="period = 'custom'; load()"></div>
+    </div>
+    <div class="flex-1 grid sm:grid-cols-2 gap-2">
+      <div>
+        <label class="field-label">Сеть</label>
+        <select class="input !h-[46px]" x-model="networkId" @change="onNetwork()">
+          <option value="">Все сети</option>
+          <template x-for="n in networks" :key="n.id"><option :value="n.id" x-text="n.name"></option></template>
+        </select>
+      </div>
+      <div>
+        <label class="field-label">Филиал</label>
+        <select class="input !h-[46px]" x-model="branchId" @change="load()">
+          <option value="">Все филиалы</option>
+          <template x-for="b in branchOptions" :key="b.id"><option :value="b.id" x-text="b.name"></option></template>
+        </select>
+      </div>
+    </div>
+  </section>
+
+  {# ---------- KPI ---------- #}
+  <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4 mb-5">
+    <div class="card kpi kpi-accent"><div class="kpi-label">Списано, шт</div><div class="kpi-value num" x-text="data ? data.totals.quantity : '—'"></div></div>
+    <div class="card kpi"><div class="kpi-label">По оптовым ценам</div><div class="kpi-value num !text-[1.5rem]" x-text="data ? money(data.totals.amount) : '—'"></div></div>
+    <div class="card kpi"><div class="kpi-label">Точек со списаниями</div><div class="kpi-value num" x-text="data ? data.totals.branches : '—'"></div></div>
+    <div class="card kpi"><div class="kpi-label">Строк</div><div class="kpi-value num" x-text="data ? data.totals.lines : '—'"></div></div>
+  </div>
+
+  <div class="tabs mb-4">
+    <button class="tab" :class="view === 'rows' && 'is-active'" @click="view = 'rows'">Все строки</button>
+    <button class="tab" :class="view === 'products' && 'is-active'" @click="view = 'products'">По позициям</button>
+    <button class="tab" :class="view === 'branches' && 'is-active'" @click="view = 'branches'">По филиалам</button>
+    <button class="tab" :class="view === 'reasons' && 'is-active'" @click="view = 'reasons'">По причинам</button>
+  </div>
+
+  <template x-if="loading"><div class="card p-6 space-y-3">{% for _ in range(4) %}<div class="skeleton h-9"></div>{% endfor %}</div></template>
+
+  <section class="card overflow-hidden" x-show="!loading && data">
+    {# Все строки #}
+    <div class="overflow-x-auto" x-show="view === 'rows'">
+      <table class="table">
+        <thead><tr><th>Дата</th><th>Сеть</th><th>Филиал</th><th>Позиция</th><th class="text-right">Шт</th><th>Причина</th><th class="text-right">Сумма</th><th>Комментарий</th><th>Отправил</th></tr></thead>
+        <tbody>
+          <template x-for="r in (data ? data.rows : [])" :key="r.id">
+            <tr>
+              <td class="whitespace-nowrap font-semibold" x-text="r.date_human"></td>
+              <td class="text-sm font-semibold" x-text="r.network"></td>
+              <td class="font-bold" x-text="r.branch"></td>
+              <td x-text="r.product"></td>
+              <td class="text-right num font-extrabold" x-text="r.quantity"></td>
+              <td><span class="badge badge-plain bg-[var(--surface-2)] text-[var(--ink-2)]" x-text="r.reason_label"></span></td>
+              <td class="text-right num font-semibold whitespace-nowrap" x-text="money(r.amount)"></td>
+              <td class="text-sm text-[var(--ink-muted)] max-w-[200px]" x-text="r.comment || '—'"></td>
+              <td class="text-sm whitespace-nowrap" x-text="r.author"></td>
+            </tr>
+          </template>
+          <tr x-show="data && !data.rows.length"><td colspan="9" class="!py-12 text-center font-semibold text-[var(--ink-muted)]">За выбранный период списаний нет</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    {# Итоги #}
+    <template x-for="cfg in [['products', 'by_product', 'product', 'Позиция'], ['branches', 'by_branch', 'branch', 'Филиал'], ['reasons', 'by_reason', 'label', 'Причина']]" :key="cfg[0]">
+      <div class="overflow-x-auto" x-show="view === cfg[0]">
+        <table class="table">
+          <thead><tr><th x-text="cfg[3]"></th><th x-show="cfg[0] === 'branches'">Сеть</th><th class="w-[35%]"></th><th class="text-right">Шт</th><th class="text-right">Сумма</th></tr></thead>
+          <tbody>
+            <template x-for="r in (data ? data[cfg[1]] : [])" :key="r[cfg[2]]">
+              <tr>
+                <td class="font-bold" x-text="r[cfg[2]]"></td>
+                <td class="text-sm font-semibold" x-show="cfg[0] === 'branches'" x-text="r.network"></td>
+                <td><div class="h-2 rounded-full bg-[var(--line)] overflow-hidden"><div class="h-full rounded-full bg-[var(--orange)]" :style="'width:' + (r.quantity / Math.max(1, data[cfg[1]][0].quantity) * 100) + '%'"></div></div></td>
+                <td class="text-right num font-extrabold" x-text="r.quantity"></td>
+                <td class="text-right num font-semibold whitespace-nowrap" x-text="money(r.amount)"></td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+    </template>
+  </section>
+</div>
+{% endblock %}

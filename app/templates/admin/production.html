@@ -5,7 +5,7 @@
 {% block scripts %}<script defer src="/static/js/admin/production.js?v={{ asset_version }}"></script>{% endblock %}
 
 {% block content %}
-<div x-data="productionPlan({ date: '{{ plan_date.isoformat() }}', today: '{{ today.isoformat() }}' })">
+<div x-data="productionPlan({ date: '{{ plan_date.isoformat() }}', today: '{{ today.isoformat() }}', mgmt: {{ 'true' if is_mgmt else 'false' }} })">
 
   {# ---------- Заголовок и выбор даты ---------- #}
   <div class="flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between mb-6">
@@ -41,12 +41,12 @@
   <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-5 mb-6">
     <div class="card kpi kpi-accent"><div class="kpi-label">К выпечке</div><div class="kpi-value num" x-text="num(t.pieces) + ' шт'"></div><div class="mt-2 text-sm font-semibold text-white/80" x-text="kg(t.weight_kg) + ' готовой продукции'"></div></div>
     <div class="card kpi"><div class="kpi-label">Заказов</div><div class="kpi-value num" x-text="t.orders"></div><div class="mt-2 text-sm font-semibold text-[var(--ink-muted)]" x-text="plan && plan.cancelled.length ? 'отменено: ' + plan.cancelled.length : 'без отмен'"></div></div>
-    <div class="card kpi"><div class="kpi-label">Кофеен</div><div class="kpi-value num" x-text="t.partners"></div><div class="mt-2 text-sm font-semibold text-[var(--ink-muted)]">точек доставки</div></div>
+    <div class="card kpi"><div class="kpi-label">Филиалов</div><div class="kpi-value num" x-text="t.branches"></div><div class="mt-2 text-sm font-semibold text-[var(--ink-muted)]" x-text="t.networks + ' ' + fmt.plural(t.networks, ['сеть', 'сети', 'сетей']) + (status ? ' · ждём ' + (status.counts.waiting + status.counts.overdue) : '')"></div></div>
     <div class="card kpi"><div class="kpi-label">Сумма</div><div class="kpi-value num !text-[1.5rem]" x-text="money(t.amount)"></div><div class="mt-2 text-sm font-semibold text-[var(--ink-muted)]">по оптовым ценам</div></div>
     {# Прогресс по статусам #}
     <div class="card p-5">
       <div class="kpi-label mb-3">Статусы</div>
-      <template x-for="s in [['accepted','Принят','var(--info)'],['in_production','В цехе','var(--orange)'],['ready','Готов','var(--honey-600)'],['delivered','Доставлен','var(--success)']]">
+      <template x-for="s in [['accepted','Принят','var(--info)'],['in_production','Готовится','var(--orange)'],['ready','Готов','var(--honey-600)'],['delivered','Доставлен','var(--success)']]">
         <div class="flex items-center gap-2 text-xs font-bold mb-1.5">
           <span class="w-[70px]" x-text="s[1]"></span>
           <div class="flex-1 h-1.5 rounded-full bg-[var(--line)] overflow-hidden"><div class="h-full rounded-full transition-all" :style="'width:' + progress(s[0]) + '%; background:' + s[2]"></div></div>
@@ -60,9 +60,11 @@
   <div class="card p-4 mb-6 flex flex-col lg:flex-row lg:items-center gap-3 no-print">
     <div class="text-sm font-bold text-[var(--ink-2)] lg:mr-2">Все заказы на дату:</div>
     <div class="flex flex-wrap gap-2">
-      <button class="btn btn-primary btn-sm" @click="ask('in_production')" :disabled="closed || busy">{{ icon("factory", "w-4 h-4") }} В цех <span class="opacity-80 num" x-text="'(' + movable('in_production') + ')'"></span></button>
-      <button class="btn btn-secondary btn-sm" @click="ask('ready')" :disabled="closed || busy">{{ icon("box", "w-4 h-4") }} Готовы к отгрузке <span class="opacity-60 num" x-text="'(' + movable('ready') + ')'"></span></button>
+      <button class="btn btn-primary btn-sm" @click="ask('in_production')" :disabled="closed || busy">{{ icon("factory", "w-4 h-4") }} Готовится <span class="opacity-80 num" x-text="'(' + movable('in_production') + ')'"></span></button>
+      <button class="btn btn-secondary btn-sm" @click="ask('ready')" :disabled="closed || busy">{{ icon("box", "w-4 h-4") }} Готово <span class="opacity-60 num" x-text="'(' + movable('ready') + ')'"></span></button>
+      {% if is_mgmt %}
       <button class="btn btn-secondary btn-sm" @click="ask('delivered')" :disabled="closed || busy">{{ icon("truck", "w-4 h-4") }} Доставлены <span class="opacity-60 num" x-text="'(' + movable('delivered') + ')'"></span></button>
+      {% endif %}
     </div>
     <div class="lg:ml-auto flex gap-2">
       <div class="relative" x-data="{ open: false }" @click.outside="open = false" @keydown.escape="open = false">
@@ -78,22 +80,34 @@
         </div>
       </div>
       <button class="btn btn-ghost btn-sm" @click="print()">Печать</button>
+      {% if is_mgmt %}
       <button class="btn btn-sm" :class="closed ? 'btn-secondary' : 'btn-dark'" @click="toggleShift()" :disabled="busy || !t.orders">
         {{ icon("lock", "w-4 h-4") }} <span x-text="closed ? 'Открыть смену' : 'Закрыть смену'"></span>
       </button>
+      {% endif %}
     </div>
   </div>
 
   {# ---------- Вкладки ---------- #}
-  <div class="tabs mb-4 no-print">
-    <button class="tab" :class="tab === 'summary' && 'is-active'" @click="tab = 'summary'">Сводка по позициям</button>
-    <button class="tab" :class="tab === 'matrix' && 'is-active'" @click="tab = 'matrix'">Матрица по кофейням</button>
-    <button class="tab" :class="tab === 'orders' && 'is-active'" @click="tab = 'orders'">Заказы и статусы</button>
+  <div class="mb-4 -mx-5 px-5 lg:mx-0 lg:px-0 overflow-x-auto no-scrollbar no-print">
+    <div class="tabs min-w-max">
+      <button class="tab" :class="tab === 'summary' && 'is-active'" @click="tab = 'summary'">Сводка по позициям</button>
+      <button class="tab" :class="tab === 'networks' && 'is-active'" @click="tab = 'networks'">По сетям</button>
+      <button class="tab" :class="tab === 'matrix' && 'is-active'" @click="tab = 'matrix'">Матрица фасовки</button>
+      <button class="tab" :class="tab === 'status' && 'is-active'" @click="tab = 'status'">
+        Статус точек
+        <span class="ml-1 inline-flex min-w-[20px] h-5 px-1.5 rounded-full text-[.7rem] font-extrabold items-center justify-center"
+              :class="status && status.counts.overdue ? 'bg-[var(--danger)] text-white' : 'bg-[var(--honey-100)] text-[#7A5600]'"
+              x-show="status && (status.counts.waiting + status.counts.overdue)"
+              x-text="status ? status.counts.waiting + status.counts.overdue : ''"></span>
+      </button>
+      <button class="tab" :class="tab === 'orders' && 'is-active'" @click="tab = 'orders'">Заказы и статусы</button>
+    </div>
   </div>
 
   <template x-if="loading"><div class="card p-6 space-y-3">{% for _ in range(5) %}<div class="skeleton h-10"></div>{% endfor %}</div></template>
 
-  <template x-if="!loading && plan && !t.orders">
+  <template x-if="!loading && plan && !t.orders && tab !== 'status'">
     <div class="card py-16 text-center">
       <div class="mx-auto w-14 h-14 rounded-2xl bg-[var(--honey-50)] text-[var(--honey-600)] flex items-center justify-center">{{ icon("factory", "w-7 h-7") }}</div>
       <p class="mt-3 font-bold">На эту дату заказов нет</p>
@@ -134,14 +148,21 @@
 
   {# ================= Матрица по кофейням ================= #}
   <section class="card overflow-hidden" x-show="!loading && t.orders && tab === 'matrix'" x-cloak>
-    <div class="px-5 pt-4 pb-2 text-sm font-semibold text-[var(--ink-muted)]">Количество для фасовки по коробкам. Кофейни — в порядке маршрута курьера.</div>
+    <div class="px-5 pt-4 pb-2 text-sm font-semibold text-[var(--ink-muted)]">Количество для фасовки по коробкам. Филиалы сгруппированы по сетям, внутри — по маршруту курьера.</div>
     <div class="overflow-x-auto">
       <table class="table matrix">
         <thead>
           <tr>
+            <th class="sticky left-0 z-[2] bg-white !border-b-0"></th>
+            <template x-for="g in (plan ? plan.matrix.groups : [])" :key="g.network_id">
+              <th class="text-center !bg-[var(--orange-50)] !text-[var(--orange-700)] border-x-2 border-white" :colspan="g.span" x-text="g.network"></th>
+            </template>
+            <th class="!border-b-0"></th>
+          </tr>
+          <tr>
             <th class="sticky left-0 z-[2] bg-white min-w-[220px]">Изделие</th>
-            <template x-for="p in (plan ? plan.matrix.partners : [])" :key="p.id">
-              <th class="text-center min-w-[120px]"><div class="text-[.65rem] text-[var(--ink-faint)]" x-text="'№ ' + p.route_order"></div><div class="normal-case tracking-normal text-[.8rem] text-[var(--ink)] font-extrabold whitespace-normal" x-text="p.name"></div></th>
+            <template x-for="p in (plan ? plan.matrix.columns : [])" :key="p.id">
+              <th class="text-center min-w-[110px]"><div class="text-[.65rem] text-[var(--ink-faint)]" x-text="'№ ' + p.route_order"></div><div class="normal-case tracking-normal text-[.8rem] text-[var(--ink)] font-extrabold whitespace-normal" x-text="p.name"></div></th>
             </template>
             <th class="text-center bg-[var(--orange-50)] !text-[var(--orange-700)]">Всего</th>
           </tr>
@@ -173,11 +194,74 @@
     </div>
   </section>
 
+  {# ================= По сетям ================= #}
+  <section class="grid gap-4 md:grid-cols-2" x-show="!loading && t.orders && tab === 'networks'" x-cloak>
+    <template x-for="n in (plan ? plan.by_network : [])" :key="n.network_id">
+      <div class="card overflow-hidden">
+        <div class="px-5 py-4 flex items-center justify-between bg-[var(--surface-2)] border-b border-[var(--line)]">
+          <div>
+            <div class="font-display text-base font-semibold" x-text="n.network"></div>
+            <div class="text-xs font-bold text-[var(--ink-muted)]" x-text="n.orders + ' ' + fmt.plural(n.orders, ['филиал', 'филиала', 'филиалов']) + ' с заказом'"></div>
+          </div>
+          <div class="font-display text-2xl font-semibold num" x-text="n.pieces + ' шт'"></div>
+        </div>
+        <ul class="px-5 py-2">
+          <template x-for="b in n.branches" :key="b.name">
+            <li class="py-2 flex items-center gap-3 border-b border-[var(--line)] last:border-0">
+              <span class="flex-1 font-bold text-sm" x-text="b.name"></span>
+              <span class="badge" :class="'badge-' + b.status" x-text="b.status_label"></span>
+              <span class="w-16 text-right font-extrabold num" x-text="b.pieces + ' шт'"></span>
+            </li>
+          </template>
+        </ul>
+        <div class="px-5 pb-4 flex flex-wrap gap-1.5">
+          <template x-for="pr in n.products" :key="pr.name">
+            <span class="badge badge-plain bg-[var(--orange-50)] text-[var(--orange-700)]" x-text="pr.name + ' · ' + pr.qty"></span>
+          </template>
+        </div>
+      </div>
+    </template>
+  </section>
+
+  {# ================= Статус точек ================= #}
+  <section x-show="!loading && tab === 'status'" x-cloak>
+    <div class="flex flex-wrap gap-2 mb-4">
+      <button class="cat-chip" :class="statusFilter === '' && 'is-active'" @click="statusFilter = ''">Все <span class="cat-chip-count !bg-[var(--ink-faint)]" x-text="status ? status.total : 0"></span></button>
+      <button class="cat-chip" :class="statusFilter === 'sent' && 'is-active'" @click="statusFilter = 'sent'">Отправили <span class="cat-chip-count !bg-[var(--success)]" x-text="status ? status.counts.sent : 0"></span></button>
+      <button class="cat-chip" :class="statusFilter === 'waiting' && 'is-active'" @click="statusFilter = 'waiting'">Ещё не отправили <span class="cat-chip-count !bg-[var(--honey-600)]" x-text="status ? status.counts.waiting : 0"></span></button>
+      <button class="cat-chip" :class="statusFilter === 'overdue' && 'is-active'" @click="statusFilter = 'overdue'">Просрочили <span class="cat-chip-count !bg-[var(--danger)]" x-text="status ? status.counts.overdue : 0"></span></button>
+    </div>
+    <div class="card overflow-hidden">
+      <div class="overflow-x-auto">
+        <table class="table">
+          <thead><tr><th>Сеть</th><th>Филиал</th><th>Телефон</th><th>Заказ на дату</th><th class="text-right">Шт</th><th>Статус цеха</th></tr></thead>
+          <tbody>
+            <template x-for="r in statusRows" :key="r.branch_id">
+              <tr>
+                <td class="font-semibold text-sm" x-text="r.network"></td>
+                <td><div class="font-bold" x-text="r.branch"></div><div class="text-xs font-medium text-[var(--ink-muted)]" x-text="r.address"></div></td>
+                <td class="text-sm font-semibold num whitespace-nowrap"><a class="link" :href="'tel:' + r.phone" x-text="phoneFmt(r.phone)"></a></td>
+                <td>
+                  <span class="badge" :class="{ 'badge-success': r.state === 'sent', 'badge-honey': r.state === 'waiting', 'badge-danger': r.state === 'overdue' }"
+                        x-text="r.state === 'sent' ? 'Отправлен' : (r.state === 'waiting' ? 'Не отправлен' : 'Просрочен')"></span>
+                  <span class="ml-2 text-xs font-bold num text-[var(--ink-muted)]" x-show="r.order" x-text="r.order && r.order.number"></span>
+                </td>
+                <td class="text-right num font-bold" x-text="r.order ? r.order.total_items : '—'"></td>
+                <td><span class="badge" x-show="r.order" :class="r.order && 'badge-' + r.order.status" x-text="r.order && r.order.status_label"></span></td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+    </div>
+    <p class="text-xs font-semibold text-[var(--ink-faint)] mt-3">«Просрочен» — дедлайн 22:00 накануне прошёл, а заказа от точки нет. Учтены все активные филиалы, включая новые точки, добавленные управляющими сетей.</p>
+  </section>
+
   {# ================= Заказы и статусы ================= #}
   <section class="card overflow-hidden" x-show="!loading && t.orders && tab === 'orders'" x-cloak>
     <div class="overflow-x-auto">
       <table class="table">
-        <thead><tr><th class="w-14">№</th><th>Заказ / кофейня</th><th>Адрес доставки</th><th>Комментарий</th><th class="text-right">Шт</th><th class="text-right">Сумма</th><th>Статус</th><th></th></tr></thead>
+        <thead><tr><th class="w-14">№</th><th>Заказ / филиал</th><th>Адрес доставки</th><th>Комментарий</th><th class="text-right">Шт</th><th class="text-right">Сумма</th><th>Статус</th><th></th></tr></thead>
         <tbody>
           <template x-for="o in (plan ? plan.orders : [])" :key="o.id">
             <tr>

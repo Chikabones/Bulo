@@ -15,5 +15,5 @@ templates.env.globals.update(
     app_name=settings.app_name,
     currency=settings.currency_label,
     status_labels=ORDER_STATUS_LABELS,
-    asset_version="10",  # меняем при обновлении статики, чтобы сбросить кэш браузера
+    asset_version="20",  # меняем при обновлении статики, чтобы сбросить кэш браузера
 )

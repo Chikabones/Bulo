@@ -2,48 +2,91 @@
 Точка входа приложения BULO B2B.
 
 Запуск:  uvicorn app.main:app --reload
-Документация API:  http://127.0.0.1:8000/docs
+Документация API (только для руководства, после входа):  /docs
+
+Закрытая система: публичных страниц и регистрации нет. Без входа доступны только
+страница /login, статика (CSS/JS/иконки) и /health для мониторинга.
 """
-from fastapi import FastAPI, Request, status
+from fastapi import Depends, FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
+from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
 from app.config import BASE_DIR, settings
-from app.core.deps import LoginRequired
+from app.core.deps import LoginRequired, require_management
+from app.core.validation import FIELD_LABELS, humanize_error
 from app.routers import auth, exports, pages
 from app.routers.api import admin as admin_api
-from app.routers.api import partner as partner_api
+from app.routers.api import client as client_api
 from app.services.errors import ServiceError
-from app.core.validation import FIELD_LABELS, humanize_error
 from app.templating import templates
 
 app = FastAPI(
     title=settings.app_name,
-    description="B2B-платформа заказов выпечки цеха BULO для кофеен-партнёров (Бишкек).",
-    version="1.0.0",
+    description="Закрытая B2B-система приёма заказов и списаний цеха BULO (Бишкек).",
+    version="2.0.0",
+    # Стандартные /docs и /openapi.json отключены — ниже они отдаются только руководству
+    docs_url=None, redoc_url=None, openapi_url=None,
 )
 
 # Подписанная cookie-сессия: httponly (недоступна JS), SameSite=Lax (защита от CSRF
-# при переходах с чужих сайтов). В продакшене за HTTPS включить https_only=True.
+# при переходах с чужих сайтов), Secure — при SESSION_HTTPS_ONLY=true (на сервере с HTTPS).
 app.add_middleware(
     SessionMiddleware,
     secret_key=settings.secret_key,
     session_cookie="bulo_session",
     max_age=settings.session_max_age,
     same_site="lax",
-    https_only=False,
+    https_only=settings.session_https_only,
 )
+
+_UNSAFE = {"POST", "PUT", "PATCH", "DELETE"}
+
+
+@app.middleware("http")
+async def security_middleware(request: Request, call_next):
+    """
+    1) Изменяющие запросы к API принимаются только как JSON. HTML-форма с чужого сайта не может
+       отправить application/json без CORS-проверки браузера — это закрывает CSRF.
+    2) Защитные заголовки: запрет встраивания во фреймы, MIME-sniffing, утечки Referer.
+    """
+    if request.method in _UNSAFE and request.url.path.startswith("/api/"):
+        ctype = request.headers.get("content-type", "")
+        has_body = request.headers.get("content-length", "0") not in ("", "0")
+        if has_body and not ctype.startswith("application/json"):
+            return JSONResponse(status_code=415, content={"detail": "Ожидается JSON (application/json)"})
+    response = await call_next(request)
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Referrer-Policy", "same-origin")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    if settings.session_https_only:
+        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
+    return response
+
 
 app.mount("/static", StaticFiles(directory=BASE_DIR / "app" / "static"), name="static")
 
 app.include_router(auth.router)
 app.include_router(pages.router)
-app.include_router(partner_api.router)
+app.include_router(client_api.router)
 app.include_router(admin_api.router)
 app.include_router(exports.router)
+
+
+# ----------------------------- Документация API (только руководство) -----------------------------
+
+@app.get("/openapi.json", include_in_schema=False)
+def openapi_schema(_user=Depends(require_management)):
+    return app.openapi()
+
+
+@app.get("/docs", include_in_schema=False)
+def api_docs(_user=Depends(require_management)):
+    return get_swagger_ui_html(openapi_url="/openapi.json", title=f"{settings.app_name} — API")
 
 
 # ----------------------------- Обработчики ошибок -----------------------------
@@ -57,6 +100,9 @@ async def login_required_handler(request: Request, _exc: LoginRequired):
 @app.exception_handler(ServiceError)
 async def service_error_handler(request: Request, exc: ServiceError):
     """Нарушение бизнес-правила → JSON с понятным сообщением и нужным HTTP-кодом."""
+    if not request.url.path.startswith("/api/") and exc.status_code in (403, 404):
+        return templates.TemplateResponse(request, "error.html", {"code": exc.status_code, "message": exc.message},
+                                          status_code=exc.status_code)
     return JSONResponse(status_code=exc.status_code, content={"detail": exc.message})
 
 
@@ -87,12 +133,8 @@ async def http_error_handler(request: Request, exc: StarletteHTTPException):
     if request.url.path.startswith("/api/"):
         return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
     message = exc.detail if exc.detail not in (None, "Not Found") else _ERROR_TEXTS.get(exc.status_code, "Ошибка")
-    return templates.TemplateResponse(
-        request,
-        "error.html",
-        {"code": exc.status_code, "message": message},
-        status_code=exc.status_code,
-    )
+    return templates.TemplateResponse(request, "error.html", {"code": exc.status_code, "message": message},
+                                      status_code=exc.status_code)
 
 
 @app.get("/favicon.ico", include_in_schema=False)
@@ -103,5 +145,5 @@ def favicon():
 
 @app.get("/health", include_in_schema=False)
 def health() -> dict:
-    """Проверка, что сервер жив."""
+    """Проверка, что сервер жив (без данных — можно отдавать мониторингу)."""
     return {"status": "ok"}

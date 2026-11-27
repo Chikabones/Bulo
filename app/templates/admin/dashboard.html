@@ -36,7 +36,8 @@
 <div class="grid gap-5 sm:grid-cols-2 xl:grid-cols-4">
   {{ kpi_tile("Сумма на завтра", kpi.total_amount|money, "coins", "к прошлой неделе", d.deltas.amount, accent=True) }}
   {{ kpi_tile("Единиц выпечки", kpi.total_items|number ~ " шт", "croissant", "к прошлой неделе", d.deltas.pieces, delay=60) }}
-  {{ kpi_tile("Кофеен-заказчиков", kpi.partners_count, "store", kpi.orders_count ~ " заявок на завтра", delay=120) }}
+  {{ kpi_tile("Точек с заказом", kpi.branches_count ~ " из " ~ d.branch_status.total, "store",
+              (d.branch_status.counts.waiting + d.branch_status.counts.overdue) ~ " ещё не отправили", delay=120) }}
   {% set deadline_passed = now >= deadline %}
   {{ kpi_tile("Статус смены",
          "Закрыта" if kpi.shift_closed else ("В работе" if deadline_passed else "Приём"),
@@ -127,6 +128,37 @@
   </div>
 </div>
 
+{# ---------- Кто ещё не отправил заказ на завтра ---------- #}
+{% set missing = d.branch_status.rows | rejectattr("state", "equalto", "sent") | list %}
+<section class="card fade-up mt-6 p-6" style="animation-delay:360ms">
+  <div class="flex flex-wrap items-center justify-between gap-3">
+    <div>
+      <h2 class="font-display text-base font-semibold">Статус точек на {{ kpi.delivery_date|date_human }}</h2>
+      <p class="text-sm font-medium text-[var(--ink-muted)] mt-0.5">
+        Отправили <b class="text-[var(--success)]">{{ d.branch_status.counts.sent }}</b> из {{ d.branch_status.total }} ·
+        ждём <b class="text-[#8A6100]">{{ d.branch_status.counts.waiting }}</b>{% if d.branch_status.counts.overdue %} ·
+        просрочили <b class="text-[var(--danger)]">{{ d.branch_status.counts.overdue }}</b>{% endif %}
+      </p>
+    </div>
+    <a href="/admin/production" class="btn btn-secondary btn-sm">Все точки →</a>
+  </div>
+  {% if missing %}
+  <div class="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+    {% for r in missing %}
+    <div class="flex items-center gap-3 rounded-xl border border-[var(--line)] px-3 py-2.5">
+      <span class="badge {{ 'badge-danger' if r.state == 'overdue' else 'badge-honey' }}">{{ 'Просрочен' if r.state == 'overdue' else 'Не отправлен' }}</span>
+      <div class="min-w-0">
+        <div class="text-sm font-bold truncate">{{ r.display_name }}</div>
+        <a class="text-xs font-semibold link num" href="tel:{{ r.phone }}">{{ r.phone|phone }}</a>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="mt-4 text-sm font-bold text-[var(--success)]">Все активные точки отправили заказ ✓</p>
+  {% endif %}
+</section>
+
 {# ---------- Заказы на завтра ---------- #}
 <section class="card fade-up overflow-hidden mt-6" style="animation-delay:380ms">
   <div class="flex items-center justify-between px-6 pt-5 pb-4">
@@ -139,12 +171,12 @@
   {% if orders %}
   <div class="overflow-x-auto">
     <table class="table">
-      <thead><tr><th>№ заказа</th><th>Кофейня</th><th>Комментарий</th><th class="text-right">Шт</th><th class="text-right">Сумма</th><th>Статус</th></tr></thead>
+      <thead><tr><th>№ заказа</th><th>Филиал</th><th>Комментарий</th><th class="text-right">Шт</th><th class="text-right">Сумма</th><th>Статус</th></tr></thead>
       <tbody>
         {% for o in orders %}
         <tr>
           <td class="font-bold num whitespace-nowrap">{{ o.number }}</td>
-          <td><div class="font-bold">{{ o.partner.name }}</div><div class="text-xs text-[var(--ink-muted)] font-medium">{{ o.partner.address }}</div></td>
+          <td><div class="font-bold">{{ o.branch.display_name }}</div><div class="text-xs text-[var(--ink-muted)] font-medium">{{ o.branch.address }}</div></td>
           <td class="text-sm text-[var(--ink-2)] font-medium max-w-[260px]">{{ o.comment or "—" }}</td>
           <td class="text-right num font-semibold">{{ o.total_items }}</td>
           <td class="text-right num font-bold whitespace-nowrap {{ 'line-through text-[var(--ink-faint)]' if o.status == 'cancelled' }}">{{ o.total_amount|money }}</td>

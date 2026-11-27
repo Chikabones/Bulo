@@ -47,7 +47,7 @@
         <div>
           <label class="field-label" for="login">Логин</label>
           <input id="login" class="input" :class="errors.login && 'is-invalid'" x-model.trim="login"
-                 autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="например, archa" autofocus>
+                 autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="например, zebra_chui" autofocus>
           <p class="field-error" x-show="errors.login" x-text="errors.login" x-cloak></p>
         </div>
         <div>
@@ -70,7 +70,7 @@
 
       <div class="mt-8 rounded-2xl bg-[var(--honey-50)] border border-[var(--honey-100)] p-4 text-sm">
         <div class="flex items-center gap-2 font-bold text-[#7A5600]">{{ icon("lock", "w-4 h-4") }} Нет доступа?</div>
-        <p class="mt-1 text-[var(--ink-2)] font-medium">Логин и пароль для кофейни выдаёт менеджер BULO. Звоните: +996 555 000 777</p>
+        <p class="mt-1 text-[var(--ink-2)] font-medium">Регистрации нет: логин и пароль выдаёт руководство BULO или управляющий вашей сети. Цех: +996 555 000 777</p>
       </div>
     </div>
   </main>

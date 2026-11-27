@@ -1,0 +1,178 @@
+{% extends "admin/layout.html" %}
+{% from "components/ui.html" import page_header %}
+{% from "components/icons.html" import icon %}
+{% block title %}Сети и филиалы{% endblock %}
+{% block crumb %}Сети и филиалы{% endblock %}
+{% block scripts %}
+<script defer src="/static/js/core/access.js?v={{ asset_version }}"></script>
+<script defer src="/static/js/admin/networks.js?v={{ asset_version }}"></script>
+{% endblock %}
+
+{% block content %}
+<div x-data="networksAdmin()">
+  {% call page_header("Сети и филиалы", "Клиенты цеха: сети кофеен, их точки и одиночные кофейни") %}
+    <a href="/admin/users" class="btn btn-secondary">{{ icon("user", "w-4 h-4") }} Пользователи</a>
+    <button class="btn btn-primary" @click="openNet()">{{ icon("plus", "w-4 h-4") }} Новая сеть</button>
+  {% endcall %}
+
+  <div class="grid gap-4 sm:grid-cols-3 mb-5">
+    <div class="card p-5"><div class="kpi-label">Сетей и групп</div><div class="kpi-value text-2xl num" x-text="totals.networks"></div></div>
+    <div class="card p-5"><div class="kpi-label">Филиалов</div><div class="kpi-value text-2xl num" x-text="totals.branches"></div></div>
+    <div class="card p-5"><div class="kpi-label">Работают</div><div class="kpi-value text-2xl num" x-text="totals.active"></div></div>
+  </div>
+
+  <div class="card p-4 mb-5 relative">
+    <span class="absolute left-8 top-1/2 -translate-y-1/2 text-[var(--ink-faint)]">{{ icon("search", "w-5 h-5") }}</span>
+    <input class="input pl-12" placeholder="Поиск: сеть, филиал или адрес" x-model.debounce.150ms="search">
+  </div>
+
+  <template x-if="loading"><div class="space-y-4">{% for _ in range(3) %}<div class="skeleton h-40 rounded-2xl"></div>{% endfor %}</div></template>
+
+  <div class="space-y-5">
+    <template x-for="n in visibleNetworks" :key="n.id">
+      <section class="card overflow-hidden" :class="!n.is_active && 'opacity-70'">
+        <div class="px-5 py-4 flex flex-col md:flex-row md:items-center gap-3 bg-[var(--surface-2)] border-b border-[var(--line)]">
+          <div class="min-w-0 flex-1">
+            <div class="flex flex-wrap items-center gap-2">
+              <h2 class="font-display text-lg font-semibold" x-text="n.name"></h2>
+              <span class="badge badge-plain" :class="n.is_chain ? 'bg-[var(--orange-50)] text-[var(--orange-700)]' : 'bg-[var(--honey-50)] text-[#7A5600]'" x-text="n.is_chain ? 'Сеть' : 'Одиночные кофейни'"></span>
+              <span class="badge" :class="n.is_active ? 'badge-success' : 'badge-danger'" x-text="n.is_active ? 'Активна' : 'Заблокирована'"></span>
+            </div>
+            <p class="text-sm font-semibold text-[var(--ink-muted)] mt-0.5">
+              <span x-text="n.branches_active + ' из ' + n.branches_total + ' точек работают · заказов за 30 дней: ' + n.orders_30"></span>
+              <span x-show="n.is_chain" x-text="' · управляющих: ' + n.managers"></span>
+              <span x-show="n.contact_person" x-text="' · ' + n.contact_person + ' ' + phoneFmt(n.phone)"></span>
+            </p>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <button class="btn btn-primary btn-sm" @click="openBranch(n)">{{ icon("plus", "w-4 h-4") }} Филиал</button>
+            <a class="btn btn-secondary btn-sm" x-show="n.is_chain" :href="'/admin/users?role=network_manager&network=' + n.id">{{ icon("user", "w-4 h-4") }} Управляющие</a>
+            <button class="btn btn-ghost btn-sm !px-2.5" @click="openNet(n)" title="Изменить сеть">{{ icon("edit", "w-4 h-4") }}</button>
+            <button class="btn btn-ghost btn-sm" :class="n.is_active ? 'text-[var(--danger)]' : 'text-[var(--success)]'" @click="toggleNet(n)" x-text="n.is_active ? 'Блок' : 'Разблок.'"></button>
+          </div>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="table">
+            <thead><tr><th class="w-12">№</th><th>Филиал</th><th>Адрес</th><th>Телефон</th><th>Бариста</th><th>Статус</th><th></th></tr></thead>
+            <tbody>
+              <template x-for="b in branchesOf(n)" :key="b.id">
+                <tr :class="!b.is_active && 'opacity-60'">
+                  <td><span class="w-8 h-8 rounded-lg bg-[var(--surface-2)] border border-[var(--line)] inline-flex items-center justify-center text-xs font-extrabold num" x-text="b.route_order" title="Порядок в маршруте"></span></td>
+                  <td><div class="font-bold" x-text="b.name"></div><div class="text-xs text-[var(--ink-muted)] font-medium" x-text="b.legal_name"></div></td>
+                  <td class="text-sm font-medium max-w-[240px]"><div x-text="b.address"></div><div class="text-xs text-[var(--ink-muted)]" x-text="b.delivery_notes"></div></td>
+                  <td class="text-sm font-semibold num whitespace-nowrap" x-text="phoneFmt(b.phone)"></td>
+                  <td class="text-sm">
+                    <template x-for="u in b.staff" :key="u.id"><div class="whitespace-nowrap" :class="!u.is_active && 'line-through text-[var(--ink-faint)]'"><b x-text="u.login"></b> · <span x-text="u.full_name"></span></div></template>
+                    <span class="text-[var(--ink-faint)] font-semibold" x-show="!b.staff.length">нет доступа</span>
+                  </td>
+                  <td><span class="badge" :class="b.is_active ? 'badge-success' : 'badge-danger'" x-text="b.is_active ? 'Работает' : 'Отключён'"></span></td>
+                  <td class="text-right whitespace-nowrap">
+                    <button class="btn btn-ghost btn-sm !px-2.5" @click="openStaff(b)" :disabled="!b.is_active" title="Выдать доступ бариста">{{ icon("user", "w-4 h-4") }}</button>
+                    <button class="btn btn-ghost btn-sm !px-2.5" @click="openBranch(n, b)" title="Изменить">{{ icon("edit", "w-4 h-4") }}</button>
+                    <button class="btn btn-ghost btn-sm !px-2.5" @click="toggleBranch(b)" :title="b.is_active ? 'Отключить' : 'Включить'">
+                      <span x-show="b.is_active">{{ icon("x", "w-4 h-4") }}</span><span x-show="!b.is_active">{{ icon("check", "w-4 h-4") }}</span>
+                    </button>
+                  </td>
+                </tr>
+              </template>
+              <tr x-show="!branchesOf(n).length"><td colspan="7" class="!py-8 text-center text-sm font-semibold text-[var(--ink-muted)]">Филиалов нет</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </template>
+  </div>
+
+  {# ---------- Форма сети ---------- #}
+  <template x-teleport="body">
+    <div x-show="netOpen" x-cloak @keydown.escape.window="netOpen = false">
+      <div class="modal-backdrop" x-show="netOpen" x-transition.opacity @click="netOpen = false"></div>
+      <div class="modal-panel" x-show="netOpen" x-transition>
+        <h3 class="font-display text-lg font-semibold" x-text="netEdit ? 'Изменить сеть' : 'Новая сеть'"></h3>
+        <form class="mt-5 space-y-4" @submit.prevent="saveNet()" novalidate>
+          <div><label class="field-label">Название</label><input class="input" :class="errors.name && 'is-invalid'" x-model="netForm.name" placeholder="Например: Zebra Coffee"></div>
+          <div>
+            <label class="field-label">Тип</label>
+            <select class="input" x-model="netForm.kind">
+              <option value="chain">Сеть кофеен (есть управляющий)</option>
+              <option value="independent">Группа одиночных кофеен</option>
+            </select>
+          </div>
+          <div class="grid grid-cols-2 gap-3">
+            <div><label class="field-label">Контактное лицо</label><input class="input" x-model="netForm.contact_person"></div>
+            <div><label class="field-label">Телефон</label><input class="input num" x-model="netForm.phone" placeholder="+996 …"></div>
+          </div>
+          <div class="flex justify-end gap-3 pt-2">
+            <button type="button" class="btn btn-secondary" @click="netOpen = false">Отмена</button>
+            <button type="submit" class="btn btn-primary" :disabled="saving">Сохранить</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </template>
+
+  {# ---------- Форма филиала ---------- #}
+  <template x-teleport="body">
+    <div x-show="brOpen" x-cloak @keydown.escape.window="brOpen = false">
+      <div class="modal-backdrop" x-show="brOpen" x-transition.opacity @click="brOpen = false"></div>
+      <div class="modal-panel !w-[min(680px,calc(100vw-2rem))]" x-show="brOpen" x-transition>
+        <h3 class="font-display text-lg font-semibold" x-text="brEdit ? 'Изменить филиал' : 'Новый филиал'"></h3>
+        <form class="mt-5 grid sm:grid-cols-2 gap-4" @submit.prevent="saveBranch()" novalidate>
+          <div>
+            <label class="field-label">Сеть</label>
+            <select class="input" x-model="brForm.network_id">
+              <template x-for="n in networks" :key="n.id"><option :value="n.id" x-text="n.name" :selected="n.id == brForm.network_id"></option></template>
+            </select>
+          </div>
+          <div>
+            <label class="field-label">Название точки</label>
+            <input class="input" :class="errors.name && 'is-invalid'" x-model="brForm.name" placeholder="Чуй, 147">
+            <p class="field-error" x-show="errors.name" x-text="errors.name"></p>
+          </div>
+          <div class="sm:col-span-2">
+            <label class="field-label">Адрес доставки</label>
+            <input class="input" :class="errors.address && 'is-invalid'" x-model="brForm.address">
+          </div>
+          <div>
+            <label class="field-label">Телефон</label>
+            <input class="input num" :class="errors.phone && 'is-invalid'" x-model="brForm.phone">
+            <p class="field-error" x-show="errors.phone" x-text="errors.phone"></p>
+          </div>
+          <div><label class="field-label">№ в маршруте курьера</label><input class="input num" type="number" min="0" x-model="brForm.route_order" placeholder="авто"></div>
+          <div><label class="field-label">Юрлицо (для накладных)</label><input class="input" x-model="brForm.legal_name"></div>
+          <div><label class="field-label">Контактное лицо</label><input class="input" x-model="brForm.contact_person"></div>
+          <div class="sm:col-span-2"><label class="field-label">Примечание для курьера</label><input class="input" x-model="brForm.delivery_notes"></div>
+          <div class="sm:col-span-2 flex justify-end gap-3 pt-2">
+            <button type="button" class="btn btn-secondary" @click="brOpen = false">Отмена</button>
+            <button type="submit" class="btn btn-primary" :disabled="saving">Сохранить</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </template>
+
+  {# ---------- Доступ бариста ---------- #}
+  <template x-teleport="body">
+    <div x-show="staffFor" x-cloak @keydown.escape.window="staffFor = null">
+      <div class="modal-backdrop" x-show="staffFor" x-transition.opacity @click="staffFor = null"></div>
+      <div class="modal-panel" x-show="staffFor" x-transition>
+        <h3 class="font-display text-lg font-semibold">Доступ бариста</h3>
+        <p class="text-sm font-semibold text-[var(--ink-muted)] mt-1">Точка: <b x-text="staffFor && staffFor.display_name"></b></p>
+        <form class="mt-5 space-y-4" @submit.prevent="createStaff()" novalidate>
+          <div><label class="field-label">Имя сотрудника</label><input class="input" :class="errors.full_name && 'is-invalid'" x-model="staffForm.full_name"></div>
+          <div class="grid grid-cols-2 gap-3">
+            <div><label class="field-label">Телефон</label><input class="input num" x-model="staffForm.phone"></div>
+            <div><label class="field-label">Логин</label><input class="input" x-model="staffForm.login" placeholder="авто"></div>
+          </div>
+          <div class="flex justify-end gap-3 pt-2">
+            <button type="button" class="btn btn-secondary" @click="staffFor = null">Отмена</button>
+            <button type="submit" class="btn btn-primary" :disabled="saving">Выдать доступ</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </template>
+
+  {% include "components/credentials_modal.html" %}
+</div>
+{% endblock %}

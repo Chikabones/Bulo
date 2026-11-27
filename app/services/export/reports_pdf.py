@@ -38,11 +38,11 @@ def _qty(v: float, unit: str) -> str:
 
 
 def _table(rows: list, widths: list, _right_cols: set[int], zebra: bool = True, total: bool = True,
-           extra: list | None = None) -> Table:
+           extra: list | None = None, header_rows: int = 1) -> Table:
     """Таблица в фирменном стиле: тёмная шапка, зебра, итоговая строка с оранжевой линией."""
-    t = Table(rows, colWidths=widths, repeatRows=1)
+    t = Table(rows, colWidths=widths, repeatRows=header_rows)
     style = [
-        ("BACKGROUND", (0, 0), (-1, 0), INK),
+        ("BACKGROUND", (0, 0), (-1, header_rows - 1), INK),
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
         ("TOPPADDING", (0, 0), (-1, -1), 2.3 * mm), ("BOTTOMPADDING", (0, 0), (-1, -1), 2.3 * mm),
         ("LEFTPADDING", (0, 0), (-1, -1), 2 * mm), ("RIGHTPADDING", (0, 0), (-1, -1), 2 * mm),
@@ -50,7 +50,7 @@ def _table(rows: list, widths: list, _right_cols: set[int], zebra: bool = True, 
     ]
     end = len(rows) - 1 if total else len(rows)
     if zebra:
-        style += [("BACKGROUND", (0, r), (-1, r), ZEBRA) for r in range(2, end, 2)]
+        style += [("BACKGROUND", (0, r), (-1, r), ZEBRA) for r in range(header_rows + 1, end, 2)]
     if total:
         style += [("BACKGROUND", (0, -1), (-1, -1), ORANGE_50), ("LINEABOVE", (0, -1), (-1, -1), 1.2, ORANGE)]
     t.setStyle(TableStyle(style + (extra or [])))
@@ -130,7 +130,7 @@ def procurement_pdf(calc: dict) -> bytes:
 # ============================= Производственный лист =============================
 
 def production_pdf(plan: dict) -> bytes:
-    """Сводка по позициям (стр. 1) и матрица фасовки по кофейням (стр. 2), альбомная ориентация."""
+    """Сводка по позициям, разбивка по сетям и матрица фасовки по филиалам (альбомная ориентация)."""
     register_fonts()
     st = styles()
     buf = BytesIO()
@@ -139,7 +139,8 @@ def production_pdf(plan: dict) -> bytes:
     t = plan["totals"]
     story = [
         Paragraph(title, st["title"]), Spacer(1, 1.5 * mm),
-        Paragraph(f"Заказов: <b>{t['orders']}</b> · кофеен: <b>{t['partners']}</b> · выпечки: <b>{t['pieces']} шт</b> · "
+        Paragraph(f"Заказов: <b>{t['orders']}</b> · сетей: <b>{t['networks']}</b> · филиалов: <b>{t['branches']}</b> · "
+                  f"выпечки: <b>{t['pieces']} шт</b> · "
                   f"вес готовой продукции: <b>{str(t['weight_kg']).replace('.', ',')} кг</b>"
                   + (" · <font color='#B44409'>приём заказов ещё открыт — план может измениться</font>"
                      if plan["intake_open"] else ""), st["subtitle"]),
@@ -163,16 +164,44 @@ def production_pdf(plan: dict) -> bytes:
                                                     ("INNERGRID", (6, 1), (6, -2), 0.6, INK_MUTED)]))
     story.append(_signatures(st, ["Старший пекарь", "Технолог"], w))
 
-    # ---------- Матрица ----------
+    # ---------- Разбивка по сетям ----------
+    if plan["by_network"]:
+        story += [PageBreak(), Paragraph(f"Разбивка по сетям на {plan['date_human']}", st["title"]),
+                  Spacer(1, 6 * mm)]
+        rows = [[Paragraph(h, st["th_r"] if h == "Штук" else st["th"]) for h in ("Сеть", "Филиал", "Статус", "Штук")]]
+        subtotal_rows = []
+        for n_ in plan["by_network"]:
+            for b in n_["branches"]:
+                rows.append([_p(n_["network"], st["cell"]), _p(b["name"], st["cell"]),
+                             _p(b["status_label"], st["cell"]), _p(b["pieces"], st["cell_r"])])
+            rows.append([Paragraph(f"<b>Итого {_esc(n_['network'])}</b>", st["cell"]), "", "",
+                         Paragraph(f"<b>{n_['pieces']}</b>", st["cell_r"])])
+            subtotal_rows.append(len(rows) - 1)
+        rows.append([Paragraph("<b>Итого за смену</b>", st["cell"]), "", "",
+                     Paragraph(f"<b>{t['pieces']}</b>", st["cell_r"])])
+        extra = [("BACKGROUND", (0, r), (-1, r), ORANGE_50) for r in subtotal_rows]
+        story.append(_table(rows, [70 * mm, w - 70 * mm - 70 * mm, 40 * mm, 30 * mm], set(), zebra=False, extra=extra))
+
+    # ---------- Матрица (столбцы сгруппированы по сетям) ----------
     m = plan["matrix"]
-    if m["partners"]:
+    if m["columns"]:
         story += [PageBreak(), Paragraph(f"Матрица фасовки на {plan['date_human']}", st["title"]), Spacer(1, 1.5 * mm),
-                  Paragraph("Строки — выпечка, столбцы — кофейни в порядке маршрута курьера, на пересечении — штук в коробку.",
+                  Paragraph("Строки — выпечка, столбцы — филиалы по сетям, на пересечении — штук в коробку.",
                             st["subtitle"]), Spacer(1, 6 * mm)]
-        head = [Paragraph("Изделие", st["th"])] + [
-            Paragraph(f"№{p['route_order']} {_esc(p['name'])}", st["th_r"]) for p in m["partners"]
-        ] + [Paragraph("Всего", st["th_r"])]
-        rows = [head]
+        cols = m["columns"]
+        group_row = [Paragraph("Сеть", st["th"])]
+        spans = []
+        col = 1
+        for g in m["groups"]:
+            group_row.append(Paragraph(_esc(g["network"]), st["th"]))
+            group_row += [""] * (g["span"] - 1)
+            if g["span"] > 1:
+                spans.append(("SPAN", (col, 0), (col + g["span"] - 1, 0)))
+            col += g["span"]
+        group_row.append("")
+        head = ([Paragraph("Изделие", st["th"])] + [Paragraph(_esc(c["name"]), st["th_r"]) for c in cols]
+                + [Paragraph("Всего", st["th_r"])])
+        rows = [group_row, head]
         for r in m["rows"]:
             rows.append([Paragraph(f"<b>{_esc(r['name'])}</b>", st["cell"])]
                         + [Paragraph(f"<b>{q}</b>" if q else "—", st["cell_r"]) for q in r["cells"]]
@@ -180,10 +209,11 @@ def production_pdf(plan: dict) -> bytes:
         rows.append([Paragraph("<b>Коробок / штук</b>", st["cell"])]
                     + [Paragraph(f"<b>{c}</b>", st["cell_r"]) for c in m["col_totals"]]
                     + [Paragraph(f"<b>{m['grand_total']}</b>", st["cell_r"])])
-        first = 60 * mm
-        other = (w - first) / (len(m["partners"]) + 1)
-        extra = [("BACKGROUND", (-1, 1), (-1, -2), ORANGE_50), ("LINEAFTER", (0, 0), (0, -1), 0.6, LINE)]
-        story.append(_table(rows, [first] + [other] * (len(m["partners"]) + 1), set(), extra=extra))
+        first = 55 * mm
+        other = (w - first) / (len(cols) + 1)
+        extra = spans + [("BACKGROUND", (-1, 2), (-1, -2), ORANGE_50), ("LINEAFTER", (0, 0), (0, -1), 0.6, LINE),
+                         ("LINEBELOW", (0, 0), (-1, 0), 0.6, ORANGE)]
+        story.append(_table(rows, [first] + [other] * (len(cols) + 1), set(), extra=extra, header_rows=2))
     doc.build(story, onFirstPage=page_decor(title), onLaterPages=page_decor(title))
     return buf.getvalue()
 
@@ -200,11 +230,11 @@ def route_pdf(plan: dict) -> bytes:
     t = plan["totals"]
     story = [
         Paragraph(title, st["title"]), Spacer(1, 1.5 * mm),
-        Paragraph(f"Точек доставки: <b>{t['partners']}</b> · выпечки: <b>{t['pieces']} шт</b> · "
+        Paragraph(f"Точек доставки: <b>{t['branches']}</b> · выпечки: <b>{t['pieces']} шт</b> · "
                   f"на сумму <b>{money_pdf(t['amount'])} {cur}</b> · порядок объезда — по номеру", st["subtitle"]),
         Spacer(1, 6 * mm),
     ]
-    head = ["№", "Кофейня и адрес", "Контакт", "Заказ", "Штук", f"Сумма, {cur}", "Комментарий", "Время", "Подпись"]
+    head = ["№", "Филиал и адрес", "Контакт", "Заказ", "Штук", f"Сумма, {cur}", "Комментарий", "Время", "Подпись"]
     rows = [[Paragraph(h, st["th_r"] if h in ("Штук", f"Сумма, {cur}") else st["th"]) for h in head]]
     for o in sorted(plan["orders"], key=lambda x: x["route_order"]):
         addr = f"<b>{_esc(o['partner'])}</b><br/>{_esc(o['address'])}"
@@ -225,5 +255,52 @@ def route_pdf(plan: dict) -> bytes:
              ("TOPPADDING", (0, 1), (-1, -2), 4 * mm)]
     story.append(_table(rows, widths, set(), extra=extra))
     story.append(_signatures(st, ["Выдал (цех BULO)", "Принял к доставке (курьер)"], w))
+    doc.build(story, onFirstPage=page_decor(title), onLaterPages=page_decor(title))
+    return buf.getvalue()
+
+
+# ============================= Списания по точкам =============================
+
+def write_offs_pdf(data: dict) -> bytes:
+    """Списания за период: строки по точкам + итоги по позициям и причинам."""
+    register_fonts()
+    st = styles()
+    buf = BytesIO()
+    title = f"Списания по точкам: {data['period_human']}"
+    doc = _doc(buf, title, land=True)
+    cur = settings.currency_label
+    t = data["totals"]
+    w = doc.width
+    story = [
+        Paragraph(title, st["title"]), Spacer(1, 1.5 * mm),
+        Paragraph(f"Строк: <b>{t['lines']}</b> · филиалов: <b>{t['branches']}</b> · штук: <b>{t['quantity']}</b> · "
+                  f"по оптовым ценам: <b>{money_pdf(t['amount'])} {cur}</b>", st["subtitle"]),
+        Spacer(1, 6 * mm),
+    ]
+    head = ["Дата", "Филиал", "Позиция", "Кол-во", "Причина", f"Сумма, {cur}", "Комментарий"]
+    rows = [[Paragraph(h, st["th_r"] if h in ("Кол-во", f"Сумма, {cur}") else st["th"]) for h in head]]
+    for r in data["rows"]:
+        rows.append([_p(r["date_human"], st["cell"]), _p(r["branch"], st["cell"]), _p(r["product"], st["cell"]),
+                     Paragraph(f"<b>{r['quantity']}</b>", st["cell_r"]), _p(r["reason_label"], st["cell"]),
+                     _p(money_pdf(r["amount"]), st["cell_r"]), _p(r["comment"] or "—", st["small"])])
+    rows.append(["", Paragraph("<b>Итого</b>", st["cell"]), "", Paragraph(f"<b>{t['quantity']}</b>", st["cell_r"]), "",
+                 Paragraph(f"<b>{money_pdf(t['amount'])}</b>", st["cell_r"]), ""])
+    widths = [24 * mm, 58 * mm, None, 18 * mm, 40 * mm, 26 * mm, 50 * mm]
+    widths[2] = w - sum(x for x in widths if x)
+    story.append(_table(rows, widths, set()))
+
+    def small_table(caption: str, items: list, key: str) -> list:
+        rows_ = [[Paragraph(caption, st["th"]), Paragraph("Штук", st["th_r"]), Paragraph(f"Сумма, {cur}", st["th_r"])]]
+        for it in items:
+            rows_.append([_p(it[key], st["cell"]), _p(it["quantity"], st["cell_r"]),
+                          _p(money_pdf(it["amount"]), st["cell_r"])])
+        return [_table(rows_, [60 * mm, 20 * mm, 30 * mm], set(), total=False)]
+
+    if data["rows"]:
+        pair = Table([[small_table("По позициям", data["by_product"], "product"),
+                       small_table("По причинам", data["by_reason"], "label")]],
+                     colWidths=[w / 2, w / 2])
+        pair.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0)]))
+        story += [Spacer(1, 8 * mm), KeepTogether([pair])]
     doc.build(story, onFirstPage=page_decor(title), onLaterPages=page_decor(title))
     return buf.getvalue()

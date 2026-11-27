@@ -1,12 +1,15 @@
 """
-Бизнес-логика заказов кофеен-партнёров.
+Бизнес-логика заказов филиалов.
 
 Все правила проверяются здесь, на сервере, независимо от интерфейса:
   1. заказ на дату D принимается до (D − 1) 22:00 по Бишкеку;
-  2. у кофейни не более одного неотменённого заказа на дату;
+  2. у филиала не более одного неотменённого заказа на дату;
   3. изделие должно быть в каталоге и не в стоп-листе;
   4. количество — не меньше минимальной партии и кратно шагу заказа;
   5. изменить или отменить заказ можно, пока он «Принят» и дедлайн не наступил.
+
+Права доступа (какой филиал / какой заказ можно трогать) проверяет services/scope.py
+до вызова функций этого модуля.
 """
 from datetime import date, timedelta
 from decimal import Decimal
@@ -17,15 +20,16 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.core import deadline
 from app.core.formatting import date_human
-from app.models import Order, OrderItem, OrderStatus, OrderStatusHistory, Product, TechCard, User
+from app.models import Branch, Order, OrderItem, OrderStatus, OrderStatusHistory, Product, TechCard, User
 from app.models.base import utcnow
 from app.schemas.order import OrderCreate, OrderItemIn, OrderUpdate
 from app.services.costing_service import unit_cost
 from app.services.errors import ServiceError
 
-# Сколько дней вперёд партнёр может планировать доставку
-BOOKING_HORIZON_DAYS = 7
-
+# Сколько дней вперёд можно планировать доставку (выбор любой даты в календаре)
+BOOKING_HORIZON_DAYS = 60
+# Сколько ближайших дат показывать кнопками (остальные — через календарь)
+QUICK_DATES = 7
 
 # Ошибка бизнес-правила (историческое имя в модуле заказов)
 OrderError = ServiceError
@@ -33,31 +37,20 @@ OrderError = ServiceError
 
 # ----------------------------- Чтение -----------------------------
 
-def get_partner_order(db: Session, partner_id: int, order_id: int) -> Order:
-    """Заказ своей кофейни (чужой заказ для партнёра «не существует»)."""
-    order = db.scalar(
-        select(Order).options(selectinload(Order.items))
-        .where(Order.id == order_id, Order.partner_id == partner_id)
-    )
-    if order is None:
-        raise OrderError("Заказ не найден", 404)
-    return order
-
-
-def active_order_for_date(db: Session, partner_id: int, delivery_date: date) -> Order | None:
-    """Неотменённый заказ кофейни на дату (по правилу он максимум один)."""
+def active_order_for_date(db: Session, branch_id: int, delivery_date: date) -> Order | None:
+    """Неотменённый заказ филиала на дату (по правилу он максимум один)."""
     return db.scalar(
         select(Order).options(selectinload(Order.items))
-        .where(Order.partner_id == partner_id, Order.delivery_date == delivery_date,
+        .where(Order.branch_id == branch_id, Order.delivery_date == delivery_date,
                Order.status != OrderStatus.CANCELLED)
     )
 
 
-def last_order(db: Session, partner_id: int) -> Order | None:
-    """Последний неотменённый заказ кофейни — для кнопки «Повторить прошлый заказ»."""
+def last_order(db: Session, branch_id: int) -> Order | None:
+    """Последний неотменённый заказ филиала — для кнопки «Повторить прошлый заказ»."""
     return db.scalar(
         select(Order).options(selectinload(Order.items).selectinload(OrderItem.product))
-        .where(Order.partner_id == partner_id, Order.status != OrderStatus.CANCELLED)
+        .where(Order.branch_id == branch_id, Order.status != OrderStatus.CANCELLED)
         .order_by(Order.delivery_date.desc(), Order.id.desc())
         .limit(1)
     )
@@ -68,99 +61,61 @@ def is_editable(order: Order) -> bool:
     return order.status == OrderStatus.ACCEPTED and deadline.is_order_open(order.delivery_date)
 
 
-def booking_dates(db: Session, partner_id: int) -> list[dict]:
+def _date_info(d: date, now, first: date, o: Order | None) -> dict:
+    return {
+        "date": d.isoformat(),
+        "label": "Завтра" if d == first else ("Послезавтра" if d == first + timedelta(days=1) else date_human(d)),
+        "day": d.day,
+        "weekday": ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"][d.weekday()],
+        "human": date_human(d),
+        "open": deadline.is_order_open(d, now),
+        "seconds_left": deadline.seconds_left(d, now),
+        "deadline": deadline.deadline_for(d).isoformat(),
+        "order": None if o is None else {
+            "id": o.id, "number": o.number, "status": o.status, "status_label": o.status_label,
+            "editable": o.status == OrderStatus.ACCEPTED and deadline.is_order_open(d, now),
+            "total_items": o.total_items,
+        },
+    }
+
+
+def booking_dates(db: Session, branch_id: int, extra: date | None = None) -> list[dict]:
     """
-    Даты доставки для выбора в интерфейсе: завтра + горизонт планирования.
-    Для каждой — открыт ли приём, сколько секунд до дедлайна и есть ли уже заказ.
+    Даты доставки для выбора в интерфейсе: ближайшие QUICK_DATES дней (кнопки)
+    плюс дата, выбранная в календаре (extra). Для каждой — открыт ли приём,
+    сколько секунд до дедлайна и есть ли уже заказ филиала.
     """
     now = deadline.now_local()
     first = now.date() + timedelta(days=1)
-    days = [first + timedelta(days=i) for i in range(BOOKING_HORIZON_DAYS)]
+    days = [first + timedelta(days=i) for i in range(QUICK_DATES)]
+    if extra and extra not in days and first <= extra <= now.date() + timedelta(days=BOOKING_HORIZON_DAYS):
+        days.append(extra)
     existing = {
         o.delivery_date: o
-        for o in db.scalars(
-            select(Order).where(Order.partner_id == partner_id, Order.delivery_date.in_(days),
-                                Order.status != OrderStatus.CANCELLED)
-        )
+        for o in db.scalars(select(Order).where(Order.branch_id == branch_id, Order.delivery_date.in_(days),
+                                                Order.status != OrderStatus.CANCELLED))
     }
-    result = []
-    for d in days:
-        o = existing.get(d)
-        result.append({
-            "date": d.isoformat(),
-            "label": "Завтра" if d == first else ("Послезавтра" if d == first + timedelta(days=1) else date_human(d)),
-            "day": d.day,
-            "weekday": ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"][d.weekday()],
-            "human": date_human(d),
-            "open": deadline.is_order_open(d, now),
-            "seconds_left": deadline.seconds_left(d, now),
-            "deadline": deadline.deadline_for(d).isoformat(),
-            "order": None if o is None else {
-                "id": o.id, "number": o.number, "status": o.status, "status_label": o.status_label,
-                "editable": o.status == OrderStatus.ACCEPTED and deadline.is_order_open(d, now),
-                "total_items": o.total_items, "total_amount": float(o.total_amount),
-            },
-        })
-    return result
+    return [_date_info(d, now, first, existing.get(d)) for d in sorted(days)]
 
 
-def history(db: Session, partner_id: int, date_from: date | None, date_to: date | None,
+def history(db: Session, branch_ids: list[int], date_from: date | None, date_to: date | None,
             status: str | None, page: int = 1, per_page: int = 20) -> dict:
-    """
-    История заказов кофейни с фильтрами по дате доставки и статусу.
-    Возвращает страницу заказов и итоги по ВСЕЙ выборке (отменённые в сумму не входят).
-    """
-    conds = [Order.partner_id == partner_id]
+    """История заявок филиалов (одного или всех филиалов сети) с фильтрами. Без статистики."""
+    conds = [Order.branch_id.in_(branch_ids)]
     if date_from:
         conds.append(Order.delivery_date >= date_from)
     if date_to:
         conds.append(Order.delivery_date <= date_to)
     if status:
         conds.append(Order.status == status)
-
     total = db.scalar(select(func.count(Order.id)).where(*conds)) or 0
-    sums = db.execute(
-        select(func.coalesce(func.sum(Order.total_amount), 0), func.coalesce(func.sum(Order.total_items), 0))
-        .where(*conds, Order.status != OrderStatus.CANCELLED)
-    ).one()
     orders = db.scalars(
-        select(Order).options(selectinload(Order.items))
+        select(Order).options(selectinload(Order.items), selectinload(Order.branch).selectinload(Branch.network))
         .where(*conds)
         .order_by(Order.delivery_date.desc(), Order.id.desc())
         .offset((page - 1) * per_page).limit(per_page)
     ).all()
-    return {
-        "items": orders,
-        "page": page,
-        "pages": max(1, -(-total // per_page)),  # деление с округлением вверх
-        "total": total,
-        "summary": {"amount": float(sums[0]), "pieces": int(sums[1])},
-    }
-
-
-def partner_stats(db: Session, partner_id: int) -> dict:
-    """Статистика для профиля кофейни: всего заказов, сумма за 30 дней, средний чек, любимая позиция."""
-    active = [Order.partner_id == partner_id, Order.status != OrderStatus.CANCELLED]
-    since = deadline.now_local().date() - timedelta(days=30)
-    count, amount = db.execute(select(func.count(Order.id), func.coalesce(func.sum(Order.total_amount), 0))
-                               .where(*active)).one()
-    amount_30 = db.scalar(select(func.coalesce(func.sum(Order.total_amount), 0))
-                          .where(*active, Order.delivery_date >= since))
-    favorite = db.execute(
-        select(OrderItem.product_name, func.sum(OrderItem.quantity).label("q"))
-        .join(Order).where(*active)
-        .group_by(OrderItem.product_name).order_by(func.sum(OrderItem.quantity).desc()).limit(1)
-    ).first()
-    first = db.scalar(select(func.min(Order.delivery_date)).where(*active))
-    return {
-        "orders": int(count),
-        "amount_total": Decimal(str(amount)),
-        "amount_30": Decimal(str(amount_30)),
-        "avg_check": (Decimal(str(amount)) / count) if count else Decimal("0"),
-        "favorite": favorite[0] if favorite else None,
-        "favorite_qty": int(favorite[1]) if favorite else 0,
-        "since": first,
-    }
+    return {"items": orders, "page": page, "pages": max(1, -(-total // per_page)), "total": total}
 
 
 # ----------------------------- Проверки -----------------------------
@@ -224,18 +179,26 @@ def _log(order: Order, src: str | None, dst: str, user: User, note: str | None =
     order.history.append(OrderStatusHistory(from_status=src, to_status=dst, changed_by_id=user.id, note=note))
 
 
+def _ensure_editable(order: Order) -> None:
+    if order.status != OrderStatus.ACCEPTED:
+        raise OrderError(f"Заказ уже в статусе «{order.status_label}» — изменить его нельзя", 409)
+    if not deadline.is_order_open(order.delivery_date):
+        raise OrderError("Дедлайн 22:00 прошёл — заказ уже передан в цех и не может быть изменён", 409)
+
+
 # ----------------------------- Изменение -----------------------------
 
-def create_order(db: Session, user: User, data: OrderCreate) -> Order:
+def create_order(db: Session, user: User, branch: Branch, data: OrderCreate) -> Order:
+    """Новый заказ филиала (доступ к филиалу уже проверен в services/scope.py)."""
     _check_deadline(data.delivery_date)
-    existing = active_order_for_date(db, user.partner_id, data.delivery_date)
+    existing = active_order_for_date(db, branch.id, data.delivery_date)
     if existing:
         raise OrderError(
-            f"На {date_human(data.delivery_date)} уже есть заказ {existing.number}. Измените его вместо нового", 409
+            f"На {date_human(data.delivery_date)} у филиала уже есть заказ {existing.number}. Обновите его", 409
         )
     order = Order(
         number=_next_number(db, data.delivery_date),
-        partner_id=user.partner_id,
+        branch_id=branch.id,
         created_by_id=user.id,
         delivery_date=data.delivery_date,
         status=OrderStatus.ACCEPTED,
@@ -255,9 +218,11 @@ def create_order(db: Session, user: User, data: OrderCreate) -> Order:
     return order
 
 
-def update_order(db: Session, user: User, order_id: int, data: OrderUpdate) -> Order:
-    order = get_partner_order(db, user.partner_id, order_id)
+def update_order(db: Session, user: User, order: Order, data: OrderUpdate) -> Order:
+    """Обновление состава и комментария (доступ к заказу уже проверен)."""
     _ensure_editable(order)
+    if not order.branch.is_active:
+        raise OrderError("Филиал отключён — изменение заказа недоступно", 409)
     # Полностью заменяем состав (цены — актуальные на момент правки).
     # Сначала удаляем старые строки и сбрасываем изменения в БД, иначе вставка той же
     # позиции нарушит уникальность (order_id, product_id) до удаления старой строки.
@@ -273,8 +238,7 @@ def update_order(db: Session, user: User, order_id: int, data: OrderUpdate) -> O
     return order
 
 
-def cancel_order(db: Session, user: User, order_id: int, reason: str | None) -> Order:
-    order = get_partner_order(db, user.partner_id, order_id)
+def cancel_order(db: Session, user: User, order: Order, reason: str | None) -> Order:
     _ensure_editable(order)
     old = order.status
     order.status = OrderStatus.CANCELLED
@@ -282,10 +246,3 @@ def cancel_order(db: Session, user: User, order_id: int, reason: str | None) -> 
     _log(order, old, OrderStatus.CANCELLED, user, order.cancel_reason)
     db.commit()
     return order
-
-
-def _ensure_editable(order: Order) -> None:
-    if order.status != OrderStatus.ACCEPTED:
-        raise OrderError(f"Заказ уже в статусе «{order.status_label}» — изменить его нельзя", 409)
-    if not deadline.is_order_open(order.delivery_date):
-        raise OrderError("Дедлайн 22:00 прошёл — заказ уже передан в цех и не может быть изменён", 409)

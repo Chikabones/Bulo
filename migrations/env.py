@@ -44,6 +44,12 @@ def run_migrations_online() -> None:
         poolclass=pool.NullPool,
     )
     with connectable.connect() as connection:
+        if _render_as_batch:
+            # SQLite пересоздаёт таблицы при изменении столбцов (DROP + RENAME). Чтобы удаление
+            # «родительской» таблицы не каскадировало и не нарушало внешние ключи, на время
+            # миграции проверку FK отключаем (на уровне драйвера — вне транзакции), а целостность
+            # проверяем в самой миграции через PRAGMA foreign_key_check.
+            connection.connection.driver_connection.execute("PRAGMA foreign_keys=OFF")
         context.configure(
             connection=connection,
             target_metadata=target_metadata,

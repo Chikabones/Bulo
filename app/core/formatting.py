@@ -52,6 +52,16 @@ def datetime_local(value: datetime | None) -> str:
     return value.astimezone(settings.tz).strftime("%d.%m.%Y %H:%M")
 
 
+def local_date(value: datetime | None) -> date | None:
+    """Дата по Бишкеку для момента времени из БД (SQLite отдаёт «наивное» время в UTC)."""
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        from datetime import timezone
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(settings.tz).date()
+
+
 def phone(value: str | None) -> str:
     """+996555123456 → «+996 555 123 456»."""
     if not value:

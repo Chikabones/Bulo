@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% from "components/ui.html" import logo %}
+{% from "components/icons.html" import icon %}
+{% block body_class %}min-h-screen bg-[var(--canvas)]{% endblock %}
+
+{# =====================================================================
+   Каркас кабинета кофейни (Mobile-First): шапка с филиалом + нижние вкладки.
+   Управляющий сети переключает филиал в шапке; бариста видит только свою точку.
+   ===================================================================== #}
+{# Скрипты кабинета подключаются ДО Alpine (блок scripts в base.html); страницы добавляют свои через page_scripts #}
+{% block scripts %}
+<script>
+  window.BULO_CLIENT = {
+    userId: {{ user.id }},
+    isManager: {{ 'true' if user.is_manager else 'false' }},
+    homeBranchId: {{ home_branch_id or 'null' }},
+    branches: {{ branches_json|tojson }},
+  };
+</script>
+<script defer src="/static/js/core/branch.js?v={{ asset_version }}"></script>
+{% block page_scripts %}{% endblock %}
+{% endblock %}
+
+{% block body %}
+<header class="sticky top-0 z-30 bg-[var(--canvas)]/90 backdrop-blur border-b border-[var(--line)]">
+  <div class="{% block width %}max-w-5xl{% endblock %} mx-auto h-16 px-4 sm:px-6 flex items-center gap-3">
+    <a href="/app/order" class="shrink-0">{{ logo(size="sm") }}</a>
+    <nav class="hidden md:flex items-center gap-1 ml-4">
+      {% for url, label, ico in nav %}
+      <a href="{{ url }}" class="btn btn-sm {{ 'bg-[var(--orange-50)] text-[var(--orange-700)]' if active == url else 'btn-ghost' }}">{{ icon(ico, "w-4 h-4") }} {{ label }}</a>
+      {% endfor %}
+    </nav>
+
+    {# ---------- Филиал ---------- #}
+    <div class="ml-auto min-w-0 flex items-center gap-2" x-data>
+      {% if user.is_manager %}
+      <label class="relative min-w-0">
+        <span class="sr-only">Филиал</span>
+        <select class="input !h-10 !py-0 !pl-3 !pr-9 text-sm font-bold max-w-[200px] sm:max-w-[260px] truncate"
+                :value="$store.branch.id" @change="$store.branch.set($event.target.value)">
+          <template x-for="b in $store.branch.list" :key="b.id">
+            <option :value="b.id" :disabled="!b.is_active" x-text="b.name + (b.is_active ? '' : ' (отключён)')" :selected="b.id === $store.branch.id"></option>
+          </template>
+        </select>
+      </label>
+      {% else %}
+      <div class="text-right min-w-0">
+        <div class="text-sm font-bold truncate max-w-[200px]">{{ user.branch.display_name if user.branch else network.name }}</div>
+        <div class="text-xs font-semibold text-[var(--ink-muted)] truncate">{{ user.full_name }}</div>
+      </div>
+      {% endif %}
+      <a href="/logout" class="w-10 h-10 shrink-0 rounded-xl flex items-center justify-center text-[var(--ink-muted)] hover:bg-[var(--orange-50)] hover:text-[var(--orange-700)]" title="Выйти">{{ icon("logout", "w-5 h-5") }}</a>
+    </div>
+  </div>
+</header>
+
+<main class="{{ self.width() }} mx-auto px-4 sm:px-6 pt-5 {% block main_pb %}pb-28 md:pb-12{% endblock %}">
+  {% block content %}{% endblock %}
+</main>
+
+{# ---------- Нижняя панель вкладок (телефон) ---------- #}
+<nav class="tabbar fixed bottom-0 inset-x-0 z-30 md:hidden">
+  <div class="grid" style="grid-template-columns: repeat({{ nav|length }}, minmax(0, 1fr))">
+    {% for url, label, ico in nav %}
+    <a href="{{ url }}" class="tab-link {{ 'active' if active == url }}">
+      <span class="tab-ico">{{ icon(ico, "w-[22px] h-[22px]") }}</span>{{ label }}
+    </a>
+    {% endfor %}
+  </div>
+</nav>
+{% endblock %}

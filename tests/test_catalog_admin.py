@@ -1,5 +1,5 @@
 """
-Тесты этапа 4 (администратор): каталог и стоп-лист, справочник сырья,
+Тесты каталога (руководство): каталог и стоп-лист, справочник сырья,
 конструктор ТТК с пересчётом себестоимости, партнёры и выдача доступа.
 """
 from decimal import Decimal
@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from app.main import app
-from app.models import Ingredient, Partner, Product
+from app.models import Ingredient, Product
 from app.schemas.admin import normalize_kg_phone
 
 
@@ -19,21 +19,21 @@ def _id(db, model, name):
 
 # ----------------------------- Доступ -----------------------------
 
-@pytest.mark.parametrize("url", ["/api/admin/products", "/api/admin/ingredients", "/api/admin/partners",
+@pytest.mark.parametrize("url", ["/api/admin/products", "/api/admin/ingredients", "/api/admin/networks",
                                  "/api/admin/techcards/1"])
-def test_partner_cannot_use_admin_api(partner_client, url):
+def test_client_and_workshop_cannot_use_catalog_api(partner_client, workshop_client, url):
     assert partner_client.get(url).status_code == 403
+    assert workshop_client.get(url).status_code == 403   # каталог и ТТК — только руководство
 
 
 def test_admin_pages_render(admin_client, db):
     pid = _id(db, Product, "Синнабон классический")
-    partner_id = _id(db, Partner, "Арча Coffee")
+
     for url in ("/admin/products", "/admin/ingredients", f"/admin/techcards/{pid}",
-                "/admin/partners", f"/admin/partners/{partner_id}"):
+                "/admin/networks", "/admin/users"):
         r = admin_client.get(url)
         assert r.status_code == 200, url
     assert admin_client.get("/admin/techcards/99999").status_code == 404
-    assert admin_client.get("/admin/partners/99999").status_code == 404
 
 
 # ----------------------------- Каталог -----------------------------
@@ -84,10 +84,10 @@ def test_stop_list_hides_product_from_partner(admin_client, partner_client, db):
     pid = _id(db, Product, "Тарт шоколадный")
     r = admin_client.patch(f"/api/admin/products/{pid}/availability", json={"is_available": False})
     assert r.status_code == 200 and r.json()["is_available"] is False
-    names = {p["name"] for p in partner_client.get("/api/partner/catalog").json()["products"]}
+    names = {p["name"] for p in partner_client.get("/api/app/catalog").json()["products"]}
     assert "Тарт шоколадный" not in names
     admin_client.patch(f"/api/admin/products/{pid}/availability", json={"is_available": True})
-    names = {p["name"] for p in partner_client.get("/api/partner/catalog").json()["products"]}
+    names = {p["name"] for p in partner_client.get("/api/app/catalog").json()["products"]}
     assert "Тарт шоколадный" in names
 
 
@@ -177,7 +177,7 @@ def test_tech_card_validation(admin_client, db):
     assert admin_client.put(f"/api/admin/techcards/{pid}", json={**dup, "items": []}).status_code == 422
 
 
-# ----------------------------- Партнёры -----------------------------
+# ----------------------------- Телефоны КР -----------------------------
 
 @pytest.mark.parametrize("raw, expected", [
     ("+996 555 123 456", "+996555123456"), ("0555 123 456", "+996555123456"),
@@ -190,87 +190,3 @@ def test_phone_normalization(raw, expected):
 def test_phone_rejects_wrong_length():
     with pytest.raises(ValueError):
         normalize_kg_phone("+996 555 12")
-
-
-def _partner_body(**over):
-    body = {"name": "Кофейня «Жибек»", "legal_name": "ИП Токтогулова А.", "address": "г. Бишкек, ул. Токтогула, 125",
-            "delivery_notes": "Вход с торца", "contact_person": "Алтынай Токтогулова", "phone": "0700 98 76 54",
-            "email": "", "route_order": 5}
-    body.update(over)
-    return body
-
-
-def test_create_partner_generates_working_credentials(admin_client):
-    r = admin_client.post("/api/admin/partners", json=_partner_body())
-    assert r.status_code == 201, r.text
-    data = r.json()
-    assert data["partner"]["phone"] == "+996700987654"
-    creds = data["credentials"]
-    assert creds["login"] == "zhibek" and len(creds["password"]) == 10
-
-    # Выданный доступ действительно работает
-    with TestClient(app, follow_redirects=False) as c:
-        r = c.post("/api/auth/login", json=creds)
-        assert r.status_code == 200 and r.json()["redirect"] == "/partner"
-
-    # Пароль в открытом виде больше нигде не отдаётся
-    listing = admin_client.get("/api/admin/partners").text
-    assert creds["password"] not in listing
-
-
-def test_duplicate_partner_and_login(admin_client):
-    assert admin_client.post("/api/admin/partners", json=_partner_body()).status_code == 409
-    r = admin_client.post("/api/admin/partners", json=_partner_body(name="Кофейня Новая", login="archa"))
-    assert r.status_code == 409 and "занят" in r.json()["detail"]
-
-
-def test_generated_login_gets_suffix_when_taken(admin_client):
-    r = admin_client.post("/api/admin/partners", json=_partner_body(name="Жибек", phone="+996555000111"))
-    assert r.json()["credentials"]["login"] == "zhibek2"
-
-
-def test_partner_validation(admin_client):
-    r = admin_client.post("/api/admin/partners", json=_partner_body(name="Кофейня Х", phone="123"))
-    assert r.status_code == 422 and "Телефон" in r.json()["detail"]
-    r = admin_client.post("/api/admin/partners", json=_partner_body(name="Кофейня Y", email="not-an-email"))
-    assert r.status_code == 422 and "e-mail" in r.json()["detail"]
-
-
-def test_block_partner_kicks_out_and_unblock(admin_client, db):
-    pid = _id(db, Partner, "Кофейня «Тоо»")
-    with TestClient(app, follow_redirects=False) as barista:
-        assert barista.post("/api/auth/login", json={"login": "too", "password": "too2026"}).status_code == 200
-        assert barista.get("/api/partner/catalog").status_code == 200
-
-        r = admin_client.patch(f"/api/admin/partners/{pid}/status", json={"is_active": False})
-        assert r.status_code == 200 and r.json()["is_active"] is False
-        # Открытая сессия сразу перестаёт работать
-        assert barista.get("/api/partner/catalog").status_code == 401
-        assert barista.post("/api/auth/login", json={"login": "too", "password": "too2026"}).status_code == 403
-
-        admin_client.patch(f"/api/admin/partners/{pid}/status", json={"is_active": True})
-        assert barista.post("/api/auth/login", json={"login": "too", "password": "too2026"}).status_code == 200
-
-
-def test_reset_password(admin_client, db):
-    pid = _id(db, Partner, "Brew & Bake Асанбай")
-    creds = admin_client.post(f"/api/admin/partners/{pid}/reset-password").json()["credentials"]
-    assert creds["login"] == "brewbake"
-    with TestClient(app, follow_redirects=False) as c:
-        assert c.post("/api/auth/login", json={"login": "brewbake", "password": "brew2026"}).status_code == 401
-        assert c.post("/api/auth/login", json=creds).status_code == 200
-
-
-def test_update_partner(admin_client, db):
-    pid = _id(db, Partner, "Кофейня «Самал»")
-    body = _partner_body(name="Кофейня «Самал»", address="г. Бишкек, бул. Эркиндик, 35", phone="+996557456783",
-                         contact_person="Бакыт Осмонов", route_order=3)
-    r = admin_client.put(f"/api/admin/partners/{pid}", json={**body, "delivery_notes": "Новый вход с бульвара"})
-    assert r.status_code == 200 and r.json()["delivery_notes"] == "Новый вход с бульвара"
-
-
-def test_partners_list_stats(admin_client):
-    items = admin_client.get("/api/admin/partners").json()
-    archa = next(p for p in items if p["name"] == "Арча Coffee")
-    assert archa["orders_30"] >= 7 and archa["amount_30"] > 0 and archa["login"] == "archa"
-    assert Decimal(str(archa["amount_30"])) > Decimal("10000")

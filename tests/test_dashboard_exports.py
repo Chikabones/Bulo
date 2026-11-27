@@ -80,7 +80,7 @@ def test_export_pdf(admin_client, kind):
 
 def test_production_xlsx_content(admin_client, db):
     wb = load_workbook(BytesIO(admin_client.get(f"/admin/export/production.xlsx?date={TOMORROW}").content))
-    assert wb.sheetnames == ["Сводка", "Матрица по кофейням", "Маршрут доставки"]
+    assert wb.sheetnames == ["Сводка", "По сетям", "Матрица фасовки", "Маршрут доставки"]
     ws = wb["Сводка"]
     # Строки данных: от шапки таблицы до итоговой строки
     head = next(r for r in range(1, 20) if ws.cell(r, 2).value == "Изделие")
@@ -110,7 +110,7 @@ def test_procurement_xlsx_content(admin_client):
 
 def test_route_xlsx_in_route_order(admin_client):
     ws = load_workbook(BytesIO(admin_client.get(f"/admin/export/route.xlsx?date={TOMORROW}").content)).active
-    head = next(r for r in range(1, 20) if ws.cell(r, 2).value == "Кофейня")
+    head = next(r for r in range(1, 20) if ws.cell(r, 2).value == "Филиал")
     numbers = []
     r = head + 1
     while isinstance(ws.cell(r, 1).value, int):
@@ -133,3 +133,22 @@ def test_export_errors_and_access(admin_client, partner_client, client):
     assert admin_client.get("/admin/export/procurement.pdf?safety=99").status_code == 422
     assert partner_client.get(f"/admin/export/route.pdf?date={TOMORROW}").status_code == 403
     assert client.get("/admin/export/route.pdf").headers["location"] == "/login"
+
+
+# ----------------------------- Списания по точкам -----------------------------
+
+def test_write_offs_exports(workshop_client):
+    frm, to = TODAY - timedelta(days=6), TODAY
+    for ext in ("xlsx", "pdf"):
+        r = workshop_client.get(f"/admin/export/write-offs.{ext}?date_from={frm}&date_to={to}")
+        assert r.status_code == 200 and f"BULO_spisaniya_{to}" in r.headers["content-disposition"]
+    wb = load_workbook(BytesIO(workshop_client.get(
+        f"/admin/export/write-offs.xlsx?date_from={frm}&date_to={to}").content))
+    assert wb.sheetnames == ["Списания", "Итоги"]
+    head = next(r for r in range(1, 20) if wb["Списания"].cell(r, 3).value == "Филиал")
+    assert wb["Списания"].cell(head + 1, 4).value          # есть строки списаний
+
+
+def test_dashboard_shows_branch_status(director_client):
+    html = director_client.get("/admin").text
+    assert "Статус точек на" in html and "Точек с заказом" in html and "Неро · Мира" in html

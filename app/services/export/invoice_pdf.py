@@ -40,7 +40,7 @@ def build_invoice_pdf(order: Order) -> bytes:
         leftMargin=16 * mm, rightMargin=16 * mm, topMargin=30 * mm, bottomMargin=20 * mm,
     )
     width = doc.width
-    p = order.partner
+    p = order.branch
     story = []
 
     # ---------- Заголовок ----------
@@ -63,10 +63,11 @@ def build_invoice_pdf(order: Order) -> bytes:
 
     supplier = party("Поставщик", [_esc(settings.supplier_name), _esc(settings.supplier_address),
                                    f"Тел.: {_esc(settings.supplier_phone)}"])
-    recipient_lines = [_esc(p.legal_name or p.name)]
+    recipient_lines = [_esc(p.legal_name or p.display_name)]
     if p.legal_name:
-        recipient_lines.append(f"Кофейня «{_esc(p.name)}»" if "«" not in p.name else _esc(p.name))
-    recipient_lines += [_esc(p.address), f"{_esc(p.contact_person)}, {phone(p.phone)}"]
+        recipient_lines.append(_esc(p.display_name))
+    contact = f"{_esc(p.contact_person)}, " if p.contact_person else ""
+    recipient_lines += [_esc(p.address), f"{contact}{phone(p.phone)}"]
     recipient = party("Получатель", recipient_lines)
 
     parties = Table([[supplier, recipient]], colWidths=[width / 2 - 3 * mm, width / 2 + 3 * mm])

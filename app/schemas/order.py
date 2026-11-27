@@ -33,6 +33,7 @@ class OrderCreate(_OrderBody):
     """Новый заказ на дату доставки."""
 
     delivery_date: date
+    branch_id: int | None = Field(default=None, gt=0, description="Филиал (для управляющего сети)")
 
 
 class OrderUpdate(_OrderBody):

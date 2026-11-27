@@ -4,7 +4,7 @@
  */
 document.addEventListener('alpine:init', () => {
   const NEXT = { accepted: 'in_production', in_production: 'ready', ready: 'delivered' };
-  const LABEL = { accepted: 'Принят', in_production: 'В цехе', ready: 'Готов к отгрузке', delivered: 'Доставлен', cancelled: 'Отменён' };
+  const LABEL = { accepted: 'Принят', in_production: 'Готовится', ready: 'Готов', delivered: 'Доставлен', cancelled: 'Отменён' };
 
   /** Компонент выбора даты (общий для производства и закупки). */
   window.dateChips = (today) => {
@@ -21,9 +21,12 @@ document.addEventListener('alpine:init', () => {
   Alpine.data('productionPlan', (opts) => ({
     date: opts.date,
     chips: dateChips(opts.today),
-    tab: 'summary',          // summary | matrix | orders
+    tab: 'summary',          // summary | networks | matrix | status | orders
     loading: true,
     plan: null,
+    status: null,            // статус точек на дату (кто отправил заказ)
+    statusFilter: '',
+    mgmt: !!opts.mgmt,       // руководство может ставить «Доставлен» и закрывать смену
     busy: false,
     confirm: null,           // { to_status, title, text, count }
 
@@ -35,13 +38,17 @@ document.addEventListener('alpine:init', () => {
 
     async load() {
       this.loading = true;
-      try { this.plan = await api.get(`/api/admin/production?date=${this.date}`); }
-      catch (e) { toast.error(e.message); }
+      try {
+        [this.plan, this.status] = await Promise.all([
+          api.get(`/api/admin/production?date=${this.date}`),
+          api.get(`/api/admin/branch-status?date=${this.date}`),
+        ]);
+      } catch (e) { toast.error(e.message); }
       finally { this.loading = false; }
     },
 
     // ---------- вспомогательные ----------
-    get t() { return this.plan ? this.plan.totals : { orders: 0, partners: 0, pieces: 0, amount: 0, weight_kg: 0 }; },
+    get t() { return this.plan ? this.plan.totals : { orders: 0, branches: 0, networks: 0, pieces: 0, amount: 0, weight_kg: 0 }; },
     get closed() { return this.plan && this.plan.shift.closed; },
     count(status) { return this.plan ? this.plan.status_counts[status] || 0 : 0; },
     /** Сколько заказов сдвинет массовая операция (стоят раньше целевого статуса). */
@@ -63,7 +70,7 @@ document.addEventListener('alpine:init', () => {
       const n = this.movable(to);
       if (!n) return toast.info(`Нет заказов, которые можно перевести в «${LABEL[to]}»`);
       const warn = to === 'in_production' && this.plan.intake_open
-        ? ' Приём заказов ещё открыт: после перевода в цех кофейни не смогут изменить эти заказы.' : '';
+        ? ' Приём заказов ещё открыт: после перевода в «Готовится» кофейни не смогут изменить эти заказы.' : '';
       this.confirm = {
         to_status: to, count: n,
         title: `Перевести ${n} ${this.plural(n, ['заказ', 'заказа', 'заказов'])} в «${LABEL[to]}»?`,
@@ -88,7 +95,20 @@ document.addEventListener('alpine:init', () => {
         await this.load();
       } catch (e) { toast.error(e.message); }
     },
-    nextLabel(o) { return NEXT[o.status] ? LABEL[NEXT[o.status]] : null; },
+    /** Следующий статус для кнопки: цех доводит до «Готов», доставку отмечает руководство. */
+    nextLabel(o) {
+      const next = NEXT[o.status];
+      if (!next || (next === 'delivered' && !this.mgmt)) return null;
+      return LABEL[next];
+    },
+    get statusRows() {
+      if (!this.status) return [];
+      return this.statusFilter ? this.status.rows.filter((r) => r.state === this.statusFilter) : this.status.rows;
+    },
+    phoneFmt(v) {
+      const d = (v || '').replace(/\D/g, '');
+      return d.length === 12 ? `+996 ${d.slice(3, 6)} ${d.slice(6, 9)} ${d.slice(9)}` : v;
+    },
 
     async toggleShift() {
       this.busy = true;

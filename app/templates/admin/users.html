@@ -1,0 +1,116 @@
+{% extends "admin/layout.html" %}
+{% from "components/ui.html" import page_header %}
+{% from "components/icons.html" import icon %}
+{% block title %}Пользователи{% endblock %}
+{% block crumb %}Пользователи и доступы{% endblock %}
+{% block scripts %}
+<script defer src="/static/js/core/access.js?v={{ asset_version }}"></script>
+<script defer src="/static/js/admin/users.js?v={{ asset_version }}"></script>
+{% endblock %}
+
+{% block content %}
+<div x-data="usersAdmin({ roles: {{ roles|tojson|forceescape }} })">
+  {% call page_header("Пользователи", "Закрытая система: аккаунты создаёт только руководство (и управляющие сетей — для своих бариста)") %}
+    <button class="btn btn-primary" @click="openCreate()">{{ icon("plus", "w-4 h-4") }} Новый аккаунт</button>
+  {% endcall %}
+
+  <div class="card p-4 mb-4 flex flex-col lg:flex-row gap-3">
+    <div class="relative flex-1">
+      <span class="absolute left-4 top-1/2 -translate-y-1/2 text-[var(--ink-faint)]">{{ icon("search", "w-5 h-5") }}</span>
+      <input class="input pl-12" placeholder="Имя, логин, сеть или филиал" x-model.debounce.150ms="search">
+    </div>
+    <select class="input lg:w-60" x-model="roleFilter" @change="load()">
+      <option value="">Все роли</option>
+      {% for value, label in role_labels.items() %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+    </select>
+    <select class="input lg:w-56" x-model="networkFilter" @change="load()">
+      <option value="">Все сети</option>
+      <template x-for="n in networks" :key="n.id"><option :value="n.id" x-text="n.name"></option></template>
+    </select>
+  </div>
+
+  <section class="card overflow-hidden">
+    <div class="overflow-x-auto">
+      <table class="table">
+        <thead><tr><th>Сотрудник</th><th>Роль</th><th>Сеть / филиал</th><th>Логин</th><th>Последний вход</th><th>Доступ</th><th></th></tr></thead>
+        <tbody>
+          <template x-if="loading"><tr><td colspan="7"><div class="skeleton h-10"></div></td></tr></template>
+          <template x-for="u in filtered" :key="u.id">
+            <tr :class="!u.is_active && 'opacity-60'">
+              <td><div class="font-bold" x-text="u.full_name"></div><div class="text-xs font-semibold text-[var(--ink-muted)] num" x-text="u.phone ? phoneFmt(u.phone) : ''"></div></td>
+              <td><span class="badge badge-plain" :class="roleBadge(u.role)" x-text="u.role_label"></span></td>
+              <td class="text-sm"><div class="font-semibold" x-text="u.network || '—'"></div><div class="text-xs text-[var(--ink-muted)]" x-text="u.branch || ''"></div></td>
+              <td class="font-bold num" x-text="u.login"></td>
+              <td class="text-sm font-semibold whitespace-nowrap" x-text="lastLogin(u.last_login_at)"></td>
+              <td><span class="badge" :class="u.is_active ? 'badge-success' : 'badge-danger'" x-text="u.is_active ? 'Активен' : 'Отключён'"></span></td>
+              <td class="text-right whitespace-nowrap">
+                <button class="btn btn-ghost btn-sm !px-2.5" @click="reset(u)" title="Сгенерировать новый пароль">{{ icon("lock", "w-4 h-4") }}</button>
+                <button class="btn btn-ghost btn-sm !px-2.5" @click="toggle(u)" :title="u.is_active ? 'Отключить' : 'Включить'">
+                  <span x-show="u.is_active">{{ icon("x", "w-4 h-4") }}</span><span x-show="!u.is_active">{{ icon("check", "w-4 h-4") }}</span>
+                </button>
+              </td>
+            </tr>
+          </template>
+          <tr x-show="!loading && !filtered.length"><td colspan="7" class="!py-12 text-center font-semibold text-[var(--ink-muted)]">Никого не найдено</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  {# ---------- Новый аккаунт ---------- #}
+  <template x-teleport="body">
+    <div x-show="formOpen" x-cloak @keydown.escape.window="formOpen = false">
+      <div class="modal-backdrop" x-show="formOpen" x-transition.opacity @click="formOpen = false"></div>
+      <div class="modal-panel !w-[min(600px,calc(100vw-2rem))]" x-show="formOpen" x-transition>
+        <h3 class="font-display text-lg font-semibold">Новый аккаунт</h3>
+        <p class="text-sm font-medium text-[var(--ink-muted)] mt-1">Пароль сгенерирует система и покажет один раз.</p>
+        <form class="mt-5 grid sm:grid-cols-2 gap-4" @submit.prevent="save()" novalidate>
+          <div class="sm:col-span-2">
+            <label class="field-label">ФИО</label>
+            <input class="input" :class="errors.full_name && 'is-invalid'" x-model="form.full_name">
+            <p class="field-error" x-show="errors.full_name" x-text="errors.full_name"></p>
+          </div>
+          <div class="sm:col-span-2">
+            <label class="field-label">Роль</label>
+            <select class="input" x-model="form.role">
+              <template x-for="r in roles" :key="r.value"><option :value="r.value" x-text="r.label" :selected="r.value === form.role"></option></template>
+            </select>
+          </div>
+          <div x-show="form.role === 'network_manager' || form.role === 'branch_staff'">
+            <label class="field-label">Сеть</label>
+            <select class="input" :class="errors.network_id && 'is-invalid'" x-model="form.network_id" @change="form.branch_id = ''">
+              <option value="">— выберите —</option>
+              <template x-for="n in (form.role === 'network_manager' ? chainNetworks : networks)" :key="n.id"><option :value="n.id" x-text="n.name"></option></template>
+            </select>
+            <p class="field-error" x-show="errors.network_id" x-text="errors.network_id"></p>
+          </div>
+          <div x-show="form.role === 'branch_staff'">
+            <label class="field-label">Филиал</label>
+            <select class="input" :class="errors.branch_id && 'is-invalid'" x-model="form.branch_id">
+              <option value="">— выберите —</option>
+              <template x-for="b in formBranches" :key="b.id"><option :value="b.id" x-text="b.name"></option></template>
+            </select>
+            <p class="field-error" x-show="errors.branch_id" x-text="errors.branch_id"></p>
+          </div>
+          <div>
+            <label class="field-label">Телефон</label>
+            <input class="input num" :class="errors.phone && 'is-invalid'" x-model="form.phone">
+            <p class="field-error" x-show="errors.phone" x-text="errors.phone"></p>
+          </div>
+          <div>
+            <label class="field-label">Логин</label>
+            <input class="input" :class="errors.login && 'is-invalid'" x-model="form.login" placeholder="авто" autocapitalize="none">
+            <p class="field-error" x-show="errors.login" x-text="errors.login"></p>
+          </div>
+          <div class="sm:col-span-2 flex justify-end gap-3 pt-2">
+            <button type="button" class="btn btn-secondary" @click="formOpen = false">Отмена</button>
+            <button type="submit" class="btn btn-primary" :disabled="saving">Создать и выдать доступ</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </template>
+
+  {% include "components/credentials_modal.html" %}
+</div>
+{% endblock %}

@@ -1,6 +1,11 @@
 """
 Общие фикстуры тестов. Тесты работают на ОТДЕЛЬНОЙ временной базе SQLite,
 которая создаётся миграциями и заполняется seed-данными — рабочая bulo.db не трогается.
+
+Клиенты по ролям (у каждого свой cookie-jar):
+    director_client / admin_client — гендиректор      deputy_client   — заместитель
+    workshop_client                — сотрудник цеха   manager_client  — управляющий Zebra Coffee
+    staff_client / partner_client  — бариста филиала Zebra Coffee · Чуй
 """
 import os
 import sys
@@ -19,17 +24,37 @@ from fastapi.testclient import TestClient  # noqa: E402
 import seed  # noqa: E402
 from app.database import SessionLocal  # noqa: E402
 from app.main import app  # noqa: E402
+from app.routers.auth import reset_login_throttle  # noqa: E402
+
+# Тестовые доступы из seed.py
+CREDS = {
+    "director": ("director", "director2026"),
+    "deputy": ("deputy", "deputy2026"),
+    "workshop": ("workshop", "workshop2026"),
+    "manager": ("zebra", "zebra2026"),
+    "manager_nero": ("nero", "nero2026"),
+    "staff": ("zebra_chui", seed.staff_password("zebra_chui")),
+    "staff_too": ("too", seed.staff_password("too")),
+}
 
 
 @pytest.fixture(scope="session", autouse=True)
 def database():
-    """Один раз на прогон: чистая схема + демо-данные."""
+    """Один раз на прогон: чистая схема (через миграции) + тестовые данные."""
     seed.reset_database()
     seed.run_migrations()
     with SessionLocal() as db:
         seed.seed(db)
     yield
     seed.reset_database()
+
+
+@pytest.fixture(autouse=True)
+def _no_throttle():
+    """Счётчик неудачных входов не должен переноситься между тестами."""
+    reset_login_throttle()
+    yield
+    reset_login_throttle()
 
 
 @pytest.fixture
@@ -40,27 +65,63 @@ def db():
 
 @pytest.fixture
 def client():
-    """Анонимный HTTP-клиент (новый cookie-jar на каждый тест)."""
+    """Анонимный HTTP-клиент."""
     with TestClient(app, follow_redirects=False) as c:
         yield c
 
 
-def _login(client: TestClient, login: str, password: str) -> TestClient:
-    r = client.post("/api/auth/login", json={"login": login, "password": password})
+def login(login_: str, password: str) -> TestClient:
+    c = TestClient(app, follow_redirects=False)
+    r = c.post("/api/auth/login", json={"login": login_, "password": password})
     assert r.status_code == 200, r.text
-    return client
+    return c
+
+
+def _role_client(key: str):
+    c = login(*CREDS[key])
+    try:
+        yield c
+    finally:
+        c.close()
+
+
+@pytest.fixture
+def director_client():
+    yield from _role_client("director")
 
 
 @pytest.fixture
 def admin_client():
-    """Клиент с сессией администратора (свой cookie-jar)."""
-    with TestClient(app, follow_redirects=False) as c:
-        yield _login(c, seed.ADMIN_LOGIN, seed.ADMIN_PASSWORD)
+    """Синоним гендиректора (полный доступ) — для тестов каталога и ТТК."""
+    yield from _role_client("director")
+
+
+@pytest.fixture
+def deputy_client():
+    yield from _role_client("deputy")
+
+
+@pytest.fixture
+def workshop_client():
+    yield from _role_client("workshop")
+
+
+@pytest.fixture
+def manager_client():
+    yield from _role_client("manager")
+
+
+@pytest.fixture
+def nero_client():
+    yield from _role_client("manager_nero")
+
+
+@pytest.fixture
+def staff_client():
+    yield from _role_client("staff")
 
 
 @pytest.fixture
 def partner_client():
-    """Клиент с сессией сотрудника «Арча Coffee» (свой cookie-jar)."""
-    login, password = seed.PARTNERS[0][0], seed.PARTNERS[0][1]
-    with TestClient(app, follow_redirects=False) as c:
-        yield _login(c, login, password)
+    """Бариста филиала (для тестов кабинета кофейни)."""
+    yield from _role_client("staff")

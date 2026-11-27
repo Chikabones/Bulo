@@ -26,7 +26,7 @@ class DayKpi:
     delivery_date: date
     total_amount: Decimal   # сумма заказов, сом
     total_items: int        # единиц выпечки
-    partners_count: int     # кофеен-заказчиков
+    branches_count: int     # филиалов-заказчиков
     orders_count: int
     shift_closed: bool      # закрыта ли производственная смена
 
@@ -37,7 +37,7 @@ def day_kpi(db: Session, delivery_date: date) -> DayKpi:
         select(
             func.coalesce(func.sum(Order.total_amount), 0),
             func.coalesce(func.sum(Order.total_items), 0),
-            func.count(func.distinct(Order.partner_id)),
+            func.count(func.distinct(Order.branch_id)),
             func.count(Order.id),
         ).where(Order.delivery_date == delivery_date, Order.status != OrderStatus.CANCELLED)
     ).one()
@@ -46,7 +46,7 @@ def day_kpi(db: Session, delivery_date: date) -> DayKpi:
         delivery_date=delivery_date,
         total_amount=Decimal(str(row[0])),
         total_items=int(row[1]),
-        partners_count=int(row[2]),
+        branches_count=int(row[2]),
         orders_count=int(row[3]),
         shift_closed=bool(shift and shift.is_closed),
     )
@@ -128,8 +128,11 @@ def dashboard(db: Session, today: date) -> dict:
     week_ago = tomorrow - timedelta(days=7)
     kpi, prev = day_kpi(db, tomorrow), day_kpi(db, week_ago)
     last7_start = today - timedelta(days=6)
+    from app.services.production_service import branch_status
+    status = branch_status(db, tomorrow)
     return {
         "kpi": kpi,
+        "branch_status": status,
         "prev": prev,
         "deltas": {
             "amount": delta_percent(kpi.total_amount, prev.total_amount),

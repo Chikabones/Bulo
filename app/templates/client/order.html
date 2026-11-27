@@ -1,9 +1,9 @@
-{% extends "partner/layout.html" %}
+{% extends "client/layout.html" %}
 {% from "components/icons.html" import icon %}
-{% block title %}Каталог и заказ{% endblock %}
+{% block title %}Заказ{% endblock %}
 {% block width %}max-w-6xl{% endblock %}
 {% block main_pb %}pb-48 md:pb-12{% endblock %}
-{% block scripts %}<script defer src="/static/js/partner/catalog.js?v={{ asset_version }}"></script>{% endblock %}
+{% block page_scripts %}<script defer src="/static/js/client/order.js?v={{ asset_version }}"></script>{% endblock %}
 
 {# =====================================================================
    Содержимое корзины. Рендерится дважды: в боковой панели (десктоп)
@@ -73,7 +73,7 @@
 <button class="btn btn-primary btn-lg w-full mt-4" @click="submit()"
         :disabled="submitting || !lines.length || !canEdit || (editingOrder && !hasChanges)">
   <svg x-show="submitting" class="w-5 h-5 animate-spin" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-opacity=".3" stroke-width="3"/><path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>
-  <span x-text="editingOrder ? (hasChanges ? 'Сохранить изменения' : 'Изменений нет') : 'Оформить заказ'"></span>
+  <span x-text="editingOrder ? (hasChanges ? 'Обновить заказ' : 'Изменений нет') : 'Отправить заказ в цех'"></span>
 </button>
 <button class="btn btn-ghost w-full mt-2 text-[var(--danger)] hover:bg-[var(--danger-50)] hover:text-[var(--danger)]"
         x-show="editingOrder && canEdit" @click="cancelOpen = true">{{ icon("x", "w-4 h-4") }} Отменить заказ</button>
@@ -81,15 +81,17 @@
 
 
 {% block content %}
-<div x-data="orderBuilder({ partnerId: {{ partner.id }}, initialDate: '{{ initial_date|e }}', repeat: {{ 'true' if repeat else 'false' }}, fromOrder: {{ from_order }} })" x-cloak>
+<div x-data="orderBuilder({ initialDate: '{{ initial_date|e }}', repeat: {{ 'true' if repeat else 'false' }}, fromOrder: {{ from_order }}, initialBranch: {{ initial_branch }} })" x-cloak>
 
   {# ---------- Заголовок ---------- #}
   <div class="flex items-end justify-between gap-3 fade-up">
     <div>
-      <h1 class="font-display text-[1.6rem] leading-tight font-semibold">Ночной заказ</h1>
-      <p class="text-sm font-semibold text-[var(--ink-muted)] mt-1">Свежая выпечка BULO к открытию {{ partner.name }}</p>
+      <h1 class="font-display text-[1.6rem] leading-tight font-semibold">Заказ выпечки</h1>
+      <p class="text-sm font-semibold text-[var(--ink-muted)] mt-1">
+        Филиал: <b class="text-[var(--ink)]" x-text="branch ? branch.display_name : '—'"></b>
+      </p>
     </div>
-    <button class="btn btn-secondary btn-sm hidden sm:inline-flex" @click="repeatLast()" :disabled="!canEdit">{{ icon("repeat", "w-4 h-4") }} Повторить прошлый</button>
+    <button class="btn btn-secondary btn-sm" @click="repeatLast()" :disabled="!canEdit">{{ icon("repeat", "w-4 h-4") }} <span class="hidden sm:inline">Повторить прошлый</span><span class="sm:hidden">Повторить</span></button>
   </div>
 
   {# ---------- Выбор даты доставки ---------- #}
@@ -99,7 +101,7 @@
         <div class="flex gap-2.5">{% for _ in range(5) %}<div class="skeleton w-[84px] h-[76px] rounded-2xl"></div>{% endfor %}</div>
       </template>
       <template x-for="d in dates" :key="d.date">
-        <button class="date-chip" @click="selectDate(d)"
+        <button class="date-chip" @click="selectDate(d)" x-show="!loading"
                 :class="{ 'is-active': d.date === selectedDate, 'is-closed': !d.open && !d.order }"
                 :aria-pressed="d.date === selectedDate">
           <span class="text-[.7rem] font-extrabold uppercase tracking-wide opacity-70" x-text="d.weekday"></span>
@@ -108,6 +110,13 @@
           <span x-show="d.order" class="date-chip-dot" :title="d.order && ('Заказ ' + d.order.number)"></span>
         </button>
       </template>
+      {# Любая дата вперёд — через календарь #}
+      <label class="date-chip cursor-pointer relative" x-show="!loading" title="Выбрать любую дату">
+        <span class="text-[var(--orange)]">{{ icon("calendar", "w-6 h-6") }}</span>
+        <span class="text-[.68rem] font-bold mt-1.5 whitespace-nowrap">Другая дата</span>
+        <input type="date" class="absolute inset-0 opacity-0 cursor-pointer" :min="minDate" :max="maxDate"
+               x-model="pickDate" @change="calendarPick()" aria-label="Выбрать дату доставки">
+      </label>
     </div>
   </div>
 
@@ -122,8 +131,8 @@
             <span class="font-bold num" x-text="'Заказ ' + lockedOrder.number"></span>
             <span class="badge" :class="'badge-' + lockedOrder.status" x-text="lockedOrder.status_label"></span>
           </div>
-          <p class="text-sm font-semibold text-[var(--ink-muted)] mt-1">Приём на эту дату закрыт — заказ передан в цех. Состав ниже, изменить его уже нельзя.</p>
-          <p class="text-sm font-bold mt-2 num" x-text="lockedOrder.total_items + ' шт · ' + money(lockedOrder.total_amount)"></p>
+          <p class="text-sm font-semibold text-[var(--ink-muted)] mt-1">Заказ передан в цех — изменить его уже нельзя. Состав — ниже.</p>
+          <p class="text-sm font-bold mt-2 num" x-text="lockedOrder.total_items + ' шт'"></p>
         </div>
       </div>
     </template>
@@ -136,7 +145,7 @@
              :class="!isOpen ? 'bg-white/70' : (urgent ? 'bg-white' : 'bg-[var(--orange-50)] text-[var(--orange)]')">{{ icon("clock", "w-5 h-5") }}</div>
         <div class="min-w-0 flex-1 text-sm font-semibold leading-snug">
           <template x-if="isOpen">
-            <span>Приём на <b x-text="current && current.human"></b> до 22:00 по Бишкеку<span x-show="urgent"> — поторопитесь!</span></span>
+            <span><span x-text="editingOrder ? 'Обновить заказ на ' : 'Приём на '"></span><b x-text="current && current.human"></b> — до 22:00 накануне<span x-show="urgent"> — поторопитесь!</span></span>
           </template>
           <template x-if="!isOpen"><span>Приём заказов на эту дату закрыт. Выберите следующую дату</span></template>
         </div>
@@ -144,6 +153,10 @@
       </div>
     </template>
   </div>
+
+  <template x-if="branch && !branch.is_active">
+    <div class="mt-4 rounded-2xl px-4 py-3 bg-[var(--danger-50)] text-[var(--danger)] text-sm font-bold">Филиал отключён — заказы для него не принимаются.</div>
+  </template>
 
   <div class="mt-6 lg:grid lg:grid-cols-[minmax(0,1fr)_370px] lg:gap-7 lg:items-start">
 
@@ -259,7 +272,7 @@
         <h3 class="font-display text-lg font-semibold mt-4">Отменить заказ?</h3>
         <p class="mt-2 text-[var(--ink-muted)] font-medium">
           Заказ <b class="text-[var(--ink)]" x-text="editingOrder && editingOrder.number"></b> на <span x-text="current && current.human"></span> будет отменён.
-          До 22:00 можно оформить новый.
+          До дедлайна можно отправить новый.
         </p>
         <div class="mt-6 grid grid-cols-2 gap-3">
           <button class="btn btn-secondary" @click="cancelOpen = false">Оставить</button>

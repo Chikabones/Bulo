@@ -1,0 +1,152 @@
+{% extends "client/layout.html" %}
+{% from "components/icons.html" import icon %}
+{% block title %}Мои филиалы{% endblock %}
+{% block page_scripts %}
+<script defer src="/static/js/core/access.js?v={{ asset_version }}"></script>
+<script defer src="/static/js/client/branches.js?v={{ asset_version }}"></script>
+{% endblock %}
+
+{% block content %}
+<div x-data="myBranches()">
+  <div class="fade-up">
+    <h1 class="font-display text-[1.6rem] leading-tight font-semibold">Мои филиалы</h1>
+    <p class="text-sm font-semibold text-[var(--ink-muted)] mt-1">Точки сети {{ network.name }} и доступы бариста</p>
+  </div>
+
+  <button class="btn btn-primary btn-lg w-full mt-5 fade-up" style="animation-delay:60ms" @click="openCreate()">
+    {{ icon("plus", "w-5 h-5") }} Добавить точку / филиал
+  </button>
+
+  <div class="mt-5 space-y-4">
+    <template x-if="loading">
+      <div class="space-y-4">{% for _ in range(2) %}<div class="skeleton h-40 rounded-2xl"></div>{% endfor %}</div>
+    </template>
+
+    <template x-for="b in items" :key="b.id">
+      <section class="card overflow-hidden" :class="!b.is_active && 'opacity-70'">
+        <div class="p-4 sm:p-5">
+          <div class="flex items-start justify-between gap-3">
+            <div class="min-w-0">
+              <div class="flex flex-wrap items-center gap-2">
+                <h2 class="font-display text-lg font-semibold" x-text="b.name"></h2>
+                <span class="badge" :class="b.is_active ? 'badge-success' : 'badge-danger'" x-text="b.is_active ? 'Работает' : 'Отключён'"></span>
+              </div>
+              <p class="text-sm font-semibold text-[var(--ink-2)] mt-1" x-text="b.address"></p>
+              <p class="text-sm font-semibold text-[var(--ink-muted)] num" x-text="phoneFmt(b.phone) + (b.delivery_notes ? ' · ' + b.delivery_notes : '')"></p>
+            </div>
+            <button class="btn btn-ghost btn-sm !px-2.5 shrink-0" @click="openEdit(b)" title="Изменить">{{ icon("edit", "w-4 h-4") }}</button>
+          </div>
+        </div>
+
+        {# Бариста точки #}
+        <div class="border-t border-[var(--line)] bg-[var(--surface-2)] px-4 sm:px-5 py-3">
+          <div class="text-[.7rem] font-extrabold uppercase tracking-wider text-[var(--ink-faint)] mb-2">Бариста с доступом</div>
+          <template x-for="u in b.staff" :key="u.id">
+            <div class="flex items-center gap-2 py-1.5">
+              <div class="min-w-0 flex-1">
+                <div class="text-sm font-bold" :class="!u.is_active && 'line-through text-[var(--ink-faint)]'" x-text="u.full_name"></div>
+                <div class="text-xs font-semibold text-[var(--ink-muted)] num" x-text="'логин ' + u.login + ' · вход: ' + lastLogin(u.last_login_at)"></div>
+              </div>
+              <button class="btn btn-ghost btn-sm !px-2.5" @click="resetStaff(u)" title="Новый пароль">{{ icon("lock", "w-4 h-4") }}</button>
+              <button class="btn btn-ghost btn-sm !px-2.5" @click="toggleStaff(u)" :title="u.is_active ? 'Отключить доступ' : 'Включить доступ'">
+                <span x-show="u.is_active">{{ icon("x", "w-4 h-4") }}</span><span x-show="!u.is_active">{{ icon("check", "w-4 h-4") }}</span>
+              </button>
+            </div>
+          </template>
+          <p class="text-sm font-semibold text-[var(--ink-muted)] py-1" x-show="!b.staff.length">Пока нет — выдайте доступ бариста этой точки.</p>
+          <div class="mt-2 grid grid-cols-2 gap-2">
+            <button class="btn btn-secondary btn-sm" @click="openStaff(b)" :disabled="!b.is_active">{{ icon("user", "w-4 h-4") }} Выдать доступ</button>
+            <button class="btn btn-sm" :class="b.is_active ? 'btn-ghost text-[var(--danger)] hover:!bg-[var(--danger-50)]' : 'btn-secondary'"
+                    @click="b.is_active ? (confirmOff = b) : setActive(b, true)" x-text="b.is_active ? 'Отключить точку' : 'Включить точку'"></button>
+          </div>
+        </div>
+      </section>
+    </template>
+  </div>
+
+  {# ---------- Форма филиала ---------- #}
+  <template x-teleport="body">
+    <div x-show="formOpen" x-cloak @keydown.escape.window="formOpen = false">
+      <div class="modal-backdrop" x-show="formOpen" x-transition.opacity @click="formOpen = false"></div>
+      <div class="modal-panel" x-show="formOpen" x-transition>
+        <h3 class="font-display text-lg font-semibold" x-text="editId ? 'Изменить филиал' : 'Новый филиал'"></h3>
+        <form class="mt-5 space-y-4" @submit.prevent="save()" novalidate>
+          <div>
+            <label class="field-label">Название точки</label>
+            <input class="input" :class="errors.name && 'is-invalid'" x-model="form.name" placeholder="Например: Чуй, 147 или ТЦ Дордой Плаза">
+            <p class="field-error" x-show="errors.name" x-text="errors.name"></p>
+          </div>
+          <div>
+            <label class="field-label">Адрес доставки</label>
+            <input class="input" :class="errors.address && 'is-invalid'" x-model="form.address">
+            <p class="field-error" x-show="errors.address" x-text="errors.address"></p>
+          </div>
+          <div>
+            <label class="field-label">Телефон точки</label>
+            <input class="input num" :class="errors.phone && 'is-invalid'" x-model="form.phone" inputmode="tel">
+            <p class="field-error" x-show="errors.phone" x-text="errors.phone"></p>
+          </div>
+          <div>
+            <label class="field-label">Примечание для курьера</label>
+            <input class="input" x-model="form.delivery_notes" placeholder="Вход со двора, звонить за 10 минут">
+          </div>
+          <div class="grid grid-cols-2 gap-3 pt-2">
+            <button type="button" class="btn btn-secondary btn-lg" @click="formOpen = false">Отмена</button>
+            <button type="submit" class="btn btn-primary btn-lg" :disabled="saving" x-text="saving ? 'Сохраняем…' : 'Сохранить'"></button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </template>
+
+  {# ---------- Выдать доступ бариста ---------- #}
+  <template x-teleport="body">
+    <div x-show="staffFor" x-cloak @keydown.escape.window="staffFor = null">
+      <div class="modal-backdrop" x-show="staffFor" x-transition.opacity @click="staffFor = null"></div>
+      <div class="modal-panel" x-show="staffFor" x-transition>
+        <h3 class="font-display text-lg font-semibold">Доступ бариста</h3>
+        <p class="text-sm font-semibold text-[var(--ink-muted)] mt-1">Только для точки «<span x-text="staffFor && staffFor.name"></span>». Пароль будет сгенерирован.</p>
+        <form class="mt-5 space-y-4" @submit.prevent="createStaff()" novalidate>
+          <div>
+            <label class="field-label">Имя сотрудника</label>
+            <input class="input" :class="errors.full_name && 'is-invalid'" x-model="staffForm.full_name" placeholder="Айгерим Садыкова">
+            <p class="field-error" x-show="errors.full_name" x-text="errors.full_name"></p>
+          </div>
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="field-label">Телефон</label>
+              <input class="input num" :class="errors.phone && 'is-invalid'" x-model="staffForm.phone" inputmode="tel">
+            </div>
+            <div>
+              <label class="field-label">Логин</label>
+              <input class="input" :class="errors.login && 'is-invalid'" x-model="staffForm.login" placeholder="авто" autocapitalize="none">
+            </div>
+            <p class="field-error col-span-2 -mt-2" x-show="errors.phone || errors.login" x-text="errors.phone || errors.login"></p>
+          </div>
+          <div class="grid grid-cols-2 gap-3 pt-2">
+            <button type="button" class="btn btn-secondary btn-lg" @click="staffFor = null">Отмена</button>
+            <button type="submit" class="btn btn-primary btn-lg" :disabled="saving">Выдать доступ</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </template>
+
+  {# ---------- Подтверждение отключения ---------- #}
+  <template x-teleport="body">
+    <div x-show="confirmOff" x-cloak @keydown.escape.window="confirmOff = null">
+      <div class="modal-backdrop" x-show="confirmOff" x-transition.opacity @click="confirmOff = null"></div>
+      <div class="modal-panel" x-show="confirmOff" x-transition>
+        <h3 class="font-display text-lg font-semibold">Отключить «<span x-text="confirmOff && confirmOff.name"></span>»?</h3>
+        <p class="mt-2 text-[var(--ink-muted)] font-medium">Бариста этой точки не смогут войти, новые заказы и списания для неё не принимаются. Уже отправленные заказы останутся в плане цеха. Включить точку можно в любой момент.</p>
+        <div class="mt-6 grid grid-cols-2 gap-3">
+          <button class="btn btn-secondary" @click="confirmOff = null">Отмена</button>
+          <button class="btn btn-danger" @click="setActive(confirmOff, false)">Отключить</button>
+        </div>
+      </div>
+    </div>
+  </template>
+
+  {% include "components/credentials_modal.html" %}
+</div>
+{% endblock %}

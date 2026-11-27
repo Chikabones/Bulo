@@ -30,7 +30,7 @@ class Settings(BaseSettings):
 
     # Секретный ключ для подписи cookie-сессий.
     # В продакшене ОБЯЗАТЕЛЬНО задать длинное случайное значение в .env
-    secret_key: str = "dev-secret-change-me-in-production-bulo-2026"
+    secret_key: str = "dev-secret-change-me-in-production-bulo-2026"  # = DEFAULT_SECRET
 
     # --- База данных ---
     # SQLite по умолчанию; для PostgreSQL достаточно указать, например:
@@ -50,6 +50,8 @@ class Settings(BaseSettings):
 
     # Время жизни сессии (в секундах) — 14 дней
     session_max_age: int = 60 * 60 * 24 * 14
+    # Cookie сессии только по HTTPS — обязательно включить на сервере с сертификатом
+    session_https_only: bool = False
 
     @property
     def tz(self) -> ZoneInfo:
@@ -57,10 +59,17 @@ class Settings(BaseSettings):
         return ZoneInfo(self.timezone)
 
 
+DEFAULT_SECRET = "dev-secret-change-me-in-production-bulo-2026"
+
+
 @lru_cache
 def get_settings() -> Settings:
     """Возвращает единственный экземпляр настроек (кэшируется)."""
-    return Settings()
+    s = Settings()
+    # Защита от публикации с «учебным» ключом: в боевом режиме (DEBUG=false) нужен свой SECRET_KEY
+    if not s.debug and (s.secret_key == DEFAULT_SECRET or len(s.secret_key) < 32):
+        raise RuntimeError("Задайте в .env длинный случайный SECRET_KEY (минимум 32 символа) для DEBUG=false")
+    return s
 
 
 settings = get_settings()

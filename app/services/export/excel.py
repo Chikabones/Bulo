@@ -189,7 +189,7 @@ def procurement_xlsx(calc: dict) -> bytes:
 
 def _route_sheet(ws: Worksheet, plan: dict) -> None:
     cur = settings.currency_label
-    headers = ["№", "Кофейня", "Адрес доставки", "Примечание для курьера", "Телефон", "Заказ",
+    headers = ["№", "Филиал", "Адрес доставки", "Примечание для курьера", "Телефон", "Заказ",
                "Штук", f"Сумма, {cur}", "Комментарий", "Подпись получателя"]
     n = len(headers)
     row = _header_block(ws, f"Маршрутный лист доставки на {plan['date_human']}",
@@ -221,7 +221,7 @@ def _route_sheet(ws: Worksheet, plan: dict) -> None:
 
 
 def production_xlsx(plan: dict) -> bytes:
-    """Производственный лист: сводка, матрица по кофейням, маршрут (результат production_service.plan)."""
+    """Производственный лист: сводка, по сетям, матрица фасовки, маршрут (результат production_service.plan)."""
     wb = Workbook()
 
     # ---------- Сводка по позициям ----------
@@ -229,7 +229,8 @@ def production_xlsx(plan: dict) -> bytes:
     ws.title = "Сводка"
     headers = ["№", "Изделие", "Категория", "Испечь, шт", "Вес партии, кг", "Заказов"]
     row = _header_block(ws, f"Производственный лист на {plan['date_human']}",
-                        f"Заказов: {plan['totals']['orders']} · кофеен: {plan['totals']['partners']} · "
+                        f"Заказов: {plan['totals']['orders']} · сетей: {plan['totals']['networks']} · "
+                        f"филиалов: {plan['totals']['branches']} · "
                         f"выпечки: {plan['totals']['pieces']} шт", len(headers))
     head = row
     _table_header(ws, head, headers, right_from=4)
@@ -252,18 +253,55 @@ def production_xlsx(plan: dict) -> bytes:
     _widths(ws, [5, 32, 16, 13, 15, 10])
     _print_setup(ws, head, landscape=False)
 
-    # ---------- Матрица по кофейням ----------
-    wm = wb.create_sheet("Матрица по кофейням")
-    partners = plan["matrix"]["partners"]
-    headers = ["Изделие"] + [f"№{p['route_order']} {p['name']}" for p in partners] + ["Всего"]
+    # ---------- По сетям ----------
+    wn = wb.create_sheet("По сетям")
+    headers = ["Сеть", "Филиал", "Статус заказа", "Штук"]
+    row = _header_block(wn, f"Разбивка по сетям на {plan['date_human']}",
+                        "Итог по каждой сети и её филиалам (включая новые точки)", len(headers))
+    head = row
+    _table_header(wn, head, headers, right_from=4)
+    rr = head
+    for n_ in plan["by_network"]:
+        for b in n_["branches"]:
+            rr += 1
+            for col, v in enumerate([n_["network"], b["name"], b["status_label"], b["pieces"]], 1):
+                wn.cell(row=rr, column=col, value=v)
+            _style_row(wn, rr, 4, zebra=False)
+        rr += 1
+        wn.cell(row=rr, column=1, value=f"Итого {n_['network']}")
+        wn.cell(row=rr, column=4, value=n_["pieces"])
+        for col in range(1, 5):
+            c = wn.cell(row=rr, column=col)
+            c.font, c.fill = F_BOLD, FILL_TOTAL
+    rr += 1
+    wn.cell(row=rr, column=1, value="ИТОГО за смену")
+    wn.cell(row=rr, column=4, value=plan["totals"]["pieces"])
+    _total_row(wn, rr, 4)
+    _widths(wn, [26, 30, 18, 10])
+    _print_setup(wn, head, landscape=False)
+
+    # ---------- Матрица фасовки (столбцы сгруппированы по сетям) ----------
+    wm = wb.create_sheet("Матрица фасовки")
+    cols = plan["matrix"]["columns"]
+    headers = ["Изделие"] + [c["name"] for c in cols] + ["Всего"]
     n = len(headers)
     row = _header_block(wm, f"Матрица фасовки на {plan['date_human']}",
-                        "Строки — выпечка, столбцы — кофейни (в порядке маршрута), на пересечении — штук в коробку", n)
-    head = row
+                        "Строки — выпечка, столбцы — филиалы (по сетям), на пересечении — штук в коробку", n)
+    group_row, head = row, row + 1
+    # Строка сетей над филиалами: объединённые ячейки по числу филиалов сети
+    wm.cell(row=group_row, column=1, value="Сеть →").font = F_BOLD
+    col = 2
+    for g in plan["matrix"]["groups"]:
+        c = wm.cell(row=group_row, column=col, value=g["network"])
+        c.font, c.fill = F_BOLD, FILL_TOTAL
+        c.alignment = Alignment(horizontal="center", vertical="center")
+        if g["span"] > 1:
+            wm.merge_cells(start_row=group_row, start_column=col, end_row=group_row, end_column=col + g["span"] - 1)
+        col += g["span"]
     _table_header(wm, head, headers, right_from=2)
     for i, r in enumerate(plan["matrix"]["rows"], 1):
         rr = head + i
-        wm.cell(row=rr, column=1, value=r["name"]).font = F_BOLD
+        wm.cell(row=rr, column=1, value=r["name"])
         for j, q in enumerate(r["cells"], 2):
             wm.cell(row=rr, column=j, value=q or None)
         last_col = get_column_letter(n - 1)
@@ -278,11 +316,11 @@ def production_xlsx(plan: dict) -> bytes:
     total = last + 1
     wm.cell(row=total, column=1, value="Коробок / штук")
     for j in range(2, n + 1):
-        col = get_column_letter(j)
-        wm.cell(row=total, column=j, value=f"=SUM({col}{head + 1}:{col}{last})" if last > head else 0)
+        letter = get_column_letter(j)
+        wm.cell(row=total, column=j, value=f"=SUM({letter}{head + 1}:{letter}{last})" if last > head else 0)
         wm.cell(row=total, column=j).alignment = Alignment(horizontal="center")
     _total_row(wm, total, n)
-    _widths(wm, [32] + [18] * len(partners) + [10])
+    _widths(wm, [32] + [16] * len(cols) + [10])
     _print_setup(wm, head)
 
     # ---------- Маршрут ----------
@@ -296,4 +334,59 @@ def route_xlsx(plan: dict) -> bytes:
     ws = wb.active
     ws.title = "Маршрут"
     _route_sheet(ws, plan)
+    return _save(wb)
+
+
+# ============================= Списания по точкам =============================
+
+def write_offs_xlsx(data: dict) -> bytes:
+    """Списания за период: все строки + итоги по позициям, филиалам и причинам (writeoff_service.report)."""
+    cur = settings.currency_label
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Списания"
+    headers = ["Дата", "Сеть", "Филиал", "Позиция", "Кол-во", "Причина", f"Цена, {cur}", f"Сумма, {cur}",
+               "Комментарий", "Отправил"]
+    n = len(headers)
+    t = data["totals"]
+    head = _header_block(ws, f"Списания по точкам: {data['period_human']}",
+                         f"Строк: {t['lines']} · филиалов: {t['branches']} · штук: {t['quantity']}", n)
+    _table_header(ws, head, headers, right_from=5)
+    for i, r in enumerate(data["rows"], 1):
+        rr = head + i
+        vals = [r["date"], r["network"], r["branch"], r["product"], r["quantity"], r["reason_label"],
+                r["unit_price"], r["amount"], r["comment"], r["author"]]
+        for col, v in enumerate(vals, 1):
+            ws.cell(row=rr, column=col, value=v)
+        _style_row(ws, rr, n, zebra=i % 2 == 0)
+        ws.cell(row=rr, column=7).number_format = FMT_MONEY
+        ws.cell(row=rr, column=8).number_format = FMT_MONEY
+    last = head + len(data["rows"])
+    total = last + 1
+    ws.cell(row=total, column=1, value="ИТОГО")
+    if data["rows"]:
+        ws.cell(row=total, column=5, value=f"=SUM(E{head + 1}:E{last})")
+        ws.cell(row=total, column=8, value=f"=SUM(H{head + 1}:H{last})").number_format = FMT_MONEY
+    _total_row(ws, total, n)
+    _widths(ws, [11, 18, 28, 28, 9, 22, 11, 12, 28, 20])
+    if data["rows"]:
+        ws.auto_filter.ref = f"A{head}:J{last}"
+    _print_setup(ws, head)
+
+    # ---------- Итоги ----------
+    wt = wb.create_sheet("Итоги")
+    row = _header_block(wt, "Итоги списаний", data["period_human"], 3)
+    for title, key, name_key in (("По позициям", "by_product", "product"), ("По филиалам", "by_branch", "branch"),
+                                 ("По причинам", "by_reason", "label")):
+        wt.cell(row=row, column=1, value=title).font = F_TOTAL
+        row += 1
+        _table_header(wt, row, ["Название", "Штук", f"Сумма, {cur}"], right_from=2)
+        for r in data[key]:
+            row += 1
+            for col, v in enumerate([r[name_key], r["quantity"], r["amount"]], 1):
+                wt.cell(row=row, column=col, value=v)
+            _style_row(wt, row, 3, zebra=False)
+            wt.cell(row=row, column=3).number_format = FMT_MONEY
+        row += 2
+    _widths(wt, [36, 10, 14])
     return _save(wb)

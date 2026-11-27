@@ -1,18 +1,20 @@
 """
-Наполнение базы демо-данными BULO (Бишкек).
+Наполнение базы тестовыми данными BULO (Бишкек).
 
     python seed.py          — применить миграции и заполнить БД, если она пустая
     python seed.py --reset  — удалить все данные и заполнить заново
 
 Создаётся:
-  • администратор цеха BULO;
-  • 4 кофейни-партнёра в Бишкеке (с аккаунтами сотрудников);
+  • руководство и цех: гендиректор, заместитель, сотрудник цеха;
+  • сети Zebra Coffee (4 филиала), Неро (3), Зерно (2) с управляющими и бариста;
+  • группа «Одиночные кофейни» (2 точки) — у каждой свой аккаунт бариста;
   • 5 категорий, 12 видов сырья, 8 позиций выпечки с заполненными ТТК;
-  • история заказов за последние 7 дней (+ сегодня) и заказы на завтра.
+  • история заказов за 7 дней (+ сегодня), заказы на завтра (часть точек ещё не отправила),
+    списания за неделю.
 
-Все кофейни, люди и телефоны вымышлены.
-Даты считаются относительно текущего дня по Бишкеку, поэтому демо
-всегда выглядит «живым», в какой бы день его ни запустили.
+ВАЖНО: это тестовые данные для демонстрации. Названия сетей используются как пример
+клиентов; адреса, люди, телефоны, юрлица и все заказы вымышлены.
+Даты считаются относительно текущего дня по Бишкеку, поэтому демо всегда «живое».
 """
 import random
 import sys
@@ -21,52 +23,90 @@ from decimal import Decimal
 
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import select
+from sqlalchemy import MetaData, select
 from sqlalchemy.orm import Session
 
 from app.config import BASE_DIR, settings
 from app.core.deadline import deadline_for, now_local
 from app.core.security import hash_password
-from app.database import Base, SessionLocal, engine
+from app.database import SessionLocal, engine
 from app.models import (
     AppSetting,
+    Branch,
     Category,
     Ingredient,
+    Network,
+    NetworkKind,
     Order,
     OrderItem,
     OrderStatus,
     OrderStatusHistory,
-    Partner,
     Product,
     ProductionShift,
     TechCard,
     TechCardItem,
     User,
     UserRole,
+    WriteOff,
+    WriteOffReason,
 )
 from app.services.costing_service import unit_cost
 
 D = Decimal
 
-# Демо-учётные данные. В реальной эксплуатации пароли выдаются генератором
-# (app/core/security.generate_password) и показываются администратору один раз.
-ADMIN_LOGIN, ADMIN_PASSWORD = "admin", "bulo2026"
-
-PARTNERS = [
-    # login, пароль, название, юрлицо, адрес, примечание, контакт, телефон, email, порядок маршрута
-    ("archa", "archa2026", "Арча Coffee", "ОсОО «Арча Кофе»",
-     "г. Бишкек, пр. Чуй, 147", "Вход со стороны двора, звонить на ресепшн",
-     "Айгерим Садыкова", "+996555123450", "hello@archa-coffee.kg", 1),
-    ("too", "too2026", "Кофейня «Тоо»", "ИП Абдыкадыров Н. Т.",
-     "г. Бишкек, ул. Киевская, 95", "Привозить до 07:30, служебный вход",
-     "Нурлан Абдыкадыров", "+996700234561", "too.coffee@mail.kg", 2),
-    ("brewbake", "brew2026", "Brew & Bake Асанбай", "ОсОО «Брю энд Бейк»",
-     "г. Бишкек, мкр. Асанбай, 12/1", "Парковка у шлагбаума, 5 минут бесплатно",
-     "Елена Ким", "+996772345672", "asanbay@brewbake.kg", 4),
-    ("samal", "samal2026", "Кофейня «Самал»", "ИП Осмонов Б. К.",
-     "г. Бишкек, бул. Эркиндик, 35", "Оставить у бариста, вход с бульвара",
-     "Бакыт Осмонов", "+996557456783", None, 3),
+# ---------------------------------------------------------------------------
+# Тестовые аккаунты. В реальной работе пароли выдаёт генератор (показываются один раз).
+# ---------------------------------------------------------------------------
+STAFF_USERS = [
+    # логин, пароль, роль, ФИО, телефон
+    ("director", "director2026", UserRole.DIRECTOR, "Тимур Асанов", "+996555100200"),
+    ("deputy", "deputy2026", UserRole.DEPUTY, "Айжан Мамытова", "+996555100201"),
+    ("workshop", "workshop2026", UserRole.WORKSHOP, "Руслан Бекташев", "+996555100202"),
 ]
+
+# Сети: название, тип, контакт, телефон, (логин управляющего, пароль, ФИО) или None, филиалы
+# Филиал: (короткое имя, логин бариста, адрес, примечание курьеру, телефон, порядок маршрута, юрлицо)
+NETWORKS = [
+    ("Zebra Coffee", NetworkKind.CHAIN, "Азамат Жээнбеков", "+996700300100",
+     ("zebra", "zebra2026", "Азамат Жээнбеков"), [
+         ("Чуй", "zebra_chui", "г. Бишкек, пр. Чуй, 147", "Вход со двора, звонить на ресепшн",
+          "+996700300101", 1, "ОсОО «Зебра Кофе» (тест)"),
+         ("ЦУМ", "zebra_tsum", "г. Бишкек, пр. Чуй, 155, 1 этаж", "Служебный вход с ул. Шопокова",
+          "+996700300102", 2, "ОсОО «Зебра Кофе» (тест)"),
+         ("Ахунбаева", "zebra_ahunbaeva", "г. Бишкек, ул. Ахунбаева, 119", None,
+          "+996700300103", 6, "ОсОО «Зебра Кофе» (тест)"),
+         ("Асанбай", "zebra_asanbay", "г. Бишкек, мкр. Асанбай, 12/1", "Парковка у шлагбаума",
+          "+996700300104", 9, "ОсОО «Зебра Кофе» (тест)"),
+     ]),
+    ("Неро", NetworkKind.CHAIN, "Элина Касымова", "+996772400100",
+     ("nero", "nero2026", "Элина Касымова"), [
+         ("Киевская", "nero_kievskaya", "г. Бишкек, ул. Киевская, 95", "Привозить до 07:30",
+          "+996772400101", 3, "ОсОО «Неро Бишкек» (тест)"),
+         ("Эркиндик", "nero_erkindik", "г. Бишкек, бул. Эркиндик, 35", "Вход с бульвара",
+          "+996772400102", 4, "ОсОО «Неро Бишкек» (тест)"),
+         ("Мира", "nero_mira", "г. Бишкек, пр. Мира, 26", None,
+          "+996772400103", 8, "ОсОО «Неро Бишкек» (тест)"),
+     ]),
+    ("Зерно", NetworkKind.CHAIN, "Данияр Токтосунов", "+996557500100",
+     ("zerno", "zerno2026", "Данияр Токтосунов"), [
+         ("Токтогула", "zerno_toktogula", "г. Бишкек, ул. Токтогула, 125", "Звонок за 10 минут",
+          "+996557500101", 5, "ИП Токтосунов Д. (тест)"),
+         ("Джал", "zerno_djal", "г. Бишкек, мкр. Джал, 23", None,
+          "+996557500102", 10, "ИП Токтосунов Д. (тест)"),
+     ]),
+    ("Одиночные кофейни", NetworkKind.INDEPENDENT, None, None, None, [
+        ("Кофейня «Тоо»", "too", "г. Бишкек, ул. Исанова, 42", "Служебный вход",
+         "+996700234561", 7, "ИП Абдыкадыров Н. (тест)"),
+        ("Кофейня «Самал»", "samal", "г. Бишкек, ул. Боконбаева, 108", "Оставить у бариста",
+         "+996557456783", 11, "ИП Осмонов Б. (тест)"),
+    ]),
+]
+
+# Филиалы, которые ещё НЕ отправили заказ на завтра (для демонстрации статусов точек)
+NO_ORDER_TOMORROW = {"zebra_asanbay", "nero_mira", "samal"}
+
+BARISTA_NAMES = ["Айгерим", "Нурлан", "Елена", "Бакыт", "Асель", "Тилек", "Мээрим", "Эрлан",
+                 "Динара", "Санжар", "Камила"]
 
 CATEGORIES = [
     # slug, название, цвет заглушки
@@ -135,19 +175,10 @@ PRODUCTS = [
                ("Молоко 3,2%", 35), ("Яйцо куриное С0", "0.3"), ("Дрожжи сухие", 2)])),
 ]
 
-# Типичный «профиль» заказа каждой кофейни: {название изделия: базовое количество}
-ORDER_PROFILES = {
-    "archa": {"Синнабон классический": 16, "Синнабон шоколадный": 8, "Круассан классический": 20,
-              "Круассан с шоколадом": 10, "Синнабон «Зимняя вишня»": 6},
-    "too": {"Круассан классический": 15, "Слойка с вишней": 10, "Слойка с творожным сыром": 10,
-            "Синнабон классический": 8},
-    "brewbake": {"Синнабон классический": 12, "Тарт шоколадный": 6, "Круассан с шоколадом": 10,
-                 "Слойка с творожным сыром": 5, "Синнабон «Зимняя вишня»": 4},
-    "samal": {"Круассан классический": 10, "Синнабон шоколадный": 6, "Слойка с вишней": 5, "Тарт шоколадный": 4},
-}
-
 COMMENTS = [None, None, None, "Привезти до 07:30, вход со двора", "Пожалуйста, упаковать синнабоны отдельно",
             "Курьеру позвонить за 10 минут", None, "Сегодня у нас мероприятие — нужно к 07:00"]
+WRITE_OFF_REASONS = [WriteOffReason.UNSOLD] * 5 + [WriteOffReason.EXPIRED] * 2 + [
+    WriteOffReason.DAMAGED, WriteOffReason.DEFECT]
 
 
 # ----------------------------------------------------------------------------
@@ -161,10 +192,18 @@ def run_migrations() -> None:
 
 
 def reset_database() -> None:
-    """Полностью очищает БД (удаляет все таблицы, включая служебную alembic_version)."""
-    Base.metadata.drop_all(engine)
+    """
+    Полностью очищает БД: удаляет ВСЕ таблицы, которые в ней есть (в том числе таблицы
+    старых версий схемы и служебную alembic_version), — поэтому работает с любой версией БД.
+    """
+    meta = MetaData()
+    meta.reflect(bind=engine)
     with engine.begin() as conn:
-        conn.exec_driver_sql("DROP TABLE IF EXISTS alembic_version")
+        if conn.dialect.name == "sqlite":
+            conn.exec_driver_sql("PRAGMA foreign_keys=OFF")
+        meta.drop_all(bind=conn)
+        if conn.dialect.name == "sqlite":
+            conn.exec_driver_sql("PRAGMA foreign_keys=ON")
 
 
 def round_to_step(qty: int, step: int, minimum: int) -> int:
@@ -178,6 +217,11 @@ def local_to_utc(day: date, hh: int, mm: int) -> datetime:
     return datetime.combine(day, time(hh, mm), tzinfo=settings.tz).astimezone(timezone.utc)
 
 
+def staff_password(login: str) -> str:
+    """Тестовый пароль бариста: логин + 2026 (см. README)."""
+    return f"{login}2026"
+
+
 def seed(db: Session) -> None:
     rnd = random.Random(2026)  # фиксированное зерно — данные одинаковы при каждом запуске
     today = now_local().date()
@@ -188,21 +232,38 @@ def seed(db: Session) -> None:
                        "currency": settings.currency_label, "timezone": settings.timezone}.items():
         db.add(AppSetting(key=key, value=value))
 
-    # --- Администратор ---
-    admin = User(login=ADMIN_LOGIN, password_hash=hash_password(ADMIN_PASSWORD),
-                 role=UserRole.ADMIN, full_name="Тимур Асанов")
-    db.add(admin)
+    # --- Руководство и цех ---
+    staff = {}
+    for login, pwd, role, name, phone in STAFF_USERS:
+        staff[login] = User(login=login, password_hash=hash_password(pwd), role=role, full_name=name, phone=phone)
+        db.add(staff[login])
+    director, workshop = staff["director"], staff["workshop"]
+    db.flush()
 
-    # --- Кофейни и их сотрудники ---
-    partners: dict[str, Partner] = {}
-    partner_users: dict[str, User] = {}
-    for login, pwd, name, legal, addr, notes, contact, phone, email, route in PARTNERS:
-        p = Partner(name=name, legal_name=legal, address=addr, delivery_notes=notes,
-                    contact_person=contact, phone=phone, email=email, route_order=route)
-        u = User(login=login, password_hash=hash_password(pwd), role=UserRole.PARTNER,
-                 full_name=contact, partner=p)
-        db.add_all([p, u])
-        partners[login], partner_users[login] = p, u
+    # --- Сети, филиалы, управляющие и бариста ---
+    branches: dict[str, Branch] = {}
+    baristas: dict[str, User] = {}
+    names = iter(BARISTA_NAMES)
+    for net_name, kind, contact, net_phone, manager, branch_rows in NETWORKS:
+        net = Network(name=net_name, kind=kind, contact_person=contact, phone=net_phone)
+        db.add(net)
+        db.flush()
+        if manager:
+            m_login, m_pwd, m_name = manager
+            db.add(User(login=m_login, password_hash=hash_password(m_pwd), role=UserRole.NETWORK_MANAGER,
+                        full_name=m_name, phone=net_phone, network_id=net.id, created_by_id=director.id))
+        for short, login, addr, notes, phone, route, legal in branch_rows:
+            b = Branch(network_id=net.id, name=short, address=addr, delivery_notes=notes, phone=phone,
+                       route_order=route, legal_name=legal, contact_person=None)
+            db.add(b)
+            db.flush()
+            barista = User(login=login, password_hash=hash_password(staff_password(login)),
+                           role=UserRole.BRANCH_STAFF, full_name=f"{next(names)} (бариста)",
+                           network_id=net.id, branch_id=b.id, created_by_id=director.id)
+            b.contact_person = barista.full_name.split(" (")[0]
+            db.add(barista)
+            branches[login], baristas[login] = b, barista
+    db.flush()
 
     # --- Категории ---
     cats = {slug: Category(slug=slug, name=name, accent_color=color, sort_order=i)
@@ -225,79 +286,89 @@ def seed(db: Session) -> None:
         db.add(prod)
         products[name] = prod
     db.flush()
-
     costs = {name: unit_cost(p.tech_card) for name, p in products.items()}
 
-    # --- Заказы: 7 прошлых дней + сегодня (доставлены) и завтра (приняты) ---
+    # --- «Профиль» заказа каждого филиала: 4–6 позиций с базовым количеством ---
+    names_list = list(products)
+    profiles = {}
+    for login in branches:
+        chosen = rnd.sample(names_list, rnd.randint(4, 6))
+        profiles[login] = {n: rnd.choice([6, 8, 10, 12, 15, 20]) for n in chosen}
+
+    # --- Заказы: 7 прошлых дней + сегодня и завтра ---
     seq_by_date: dict[date, int] = {}
     order_days = [today - timedelta(days=d) for d in range(7, -1, -1)] + [today + timedelta(days=1)]
-
     for day in order_days:
         is_future = day > today
         weekend_boost = 1.25 if day.weekday() in (4, 5) else 1.0  # пятница и суббота — больше гостей
-        for login, profile in ORDER_PROFILES.items():
-            # Иногда кофейня пропускает день (но на завтра все, кроме одной, уже заказали)
-            if is_future and login == "samal":
+        for login, profile in profiles.items():
+            if is_future and login in NO_ORDER_TOMORROW:
                 continue
-            if not is_future and rnd.random() < 0.12:
+            if not is_future and rnd.random() < 0.1:
                 continue
-
             seq_by_date[day] = seq_by_date.get(day, 0) + 1
-            order = Order(
-                number=f"BULO-{day:%y%m%d}-{seq_by_date[day]:04d}",
-                partner=partners[login],
-                created_by=partner_users[login],
-                delivery_date=day,
-                comment=rnd.choice(COMMENTS),
-            )
-            # Время оформления — вечер накануне, до дедлайна 22:00
+            author = baristas[login]
+            order = Order(number=f"BULO-{day:%y%m%d}-{seq_by_date[day]:04d}", branch_id=branches[login].id,
+                          created_by=author, delivery_date=day, comment=rnd.choice(COMMENTS))
             created = local_to_utc(day - timedelta(days=1), rnd.randint(17, 21), rnd.randint(0, 59))
             if created > now_utc:  # заказ на завтра не может быть «оформлен в будущем»
                 created = now_utc - timedelta(minutes=rnd.randint(20, 300))
             order.created_at = order.updated_at = created
-
             for pname, base in profile.items():
                 prod = products[pname]
                 qty = round_to_step(int(base * weekend_boost * rnd.uniform(0.75, 1.3)), prod.order_step, prod.min_qty)
-                order.items.append(OrderItem(
-                    product=prod, product_name=prod.name, unit_price=prod.wholesale_price,
-                    unit_cost=costs[pname], quantity=qty, line_total=prod.wholesale_price * qty,
-                ))
+                order.items.append(OrderItem(product=prod, product_name=prod.name, unit_price=prod.wholesale_price,
+                                             unit_cost=costs[pname], quantity=qty,
+                                             line_total=prod.wholesale_price * qty))
             order.recalc_totals()
 
-            # Статусы и журнал аудита
-            history = [(None, OrderStatus.ACCEPTED, created, partner_users[login])]
+            history = [(None, OrderStatus.ACCEPTED, created, author)]
             if is_future:
                 order.status = OrderStatus.ACCEPTED
-            elif rnd.random() < 0.06:
+            elif rnd.random() < 0.05:
                 order.status = OrderStatus.CANCELLED
                 order.cancel_reason = "Кофейня закрыта на санитарный день"
-                history.append((OrderStatus.ACCEPTED, OrderStatus.CANCELLED, created + timedelta(minutes=40), partner_users[login]))
+                history.append((OrderStatus.ACCEPTED, OrderStatus.CANCELLED, created + timedelta(minutes=40), author))
             else:
-                # Цепочка «Принят → В цехе → Готов → Доставлен». Для сегодняшних заказов
-                # применяем только те переходы, время которых уже наступило.
+                # «Принят → Готовится → Готов» отмечает цех, «Доставлен» — руководство.
+                # Для сегодняшних заказов применяем только наступившие по времени переходы.
                 order.status = OrderStatus.ACCEPTED
-                chain = [(OrderStatus.ACCEPTED, OrderStatus.IN_PRODUCTION, 22, 15),
-                         (OrderStatus.IN_PRODUCTION, OrderStatus.READY, 5, 40),
-                         (OrderStatus.READY, OrderStatus.DELIVERED, 7, 10 + 8 * partners[login].route_order)]
-                for src, dst, hh, mm in chain:
+                chain = [(OrderStatus.ACCEPTED, OrderStatus.IN_PRODUCTION, 22, 15, workshop),
+                         (OrderStatus.IN_PRODUCTION, OrderStatus.READY, 5, 40, workshop),
+                         (OrderStatus.READY, OrderStatus.DELIVERED, 7, 10 + 4 * branches[login].route_order, director)]
+                for src, dst, hh, mm, who in chain:
                     when_day = day - timedelta(days=1) if hh >= 12 else day
-                    when = local_to_utc(when_day, hh, mm)
+                    when = local_to_utc(when_day, hh, min(mm, 59))
                     if when > now_utc:
                         break
-                    history.append((src, dst, when, admin))
+                    history.append((src, dst, when, who))
                     order.status = dst
             order.history = [OrderStatusHistory(from_status=s, to_status=t, changed_at=at, changed_by=by)
                              for s, t, at, by in history]
             db.add(order)
+
+    # --- Списания за последние 7 дней (вечером после смены) ---
+    for d in range(7, 0, -1):
+        day = today - timedelta(days=d)
+        for login, profile in profiles.items():
+            for _ in range(rnd.choice([0, 0, 1, 1, 2, 3])):
+                pname = rnd.choice(list(profile))
+                prod = products[pname]
+                qty = rnd.randint(1, 4)
+                reason = rnd.choice(WRITE_OFF_REASONS)
+                db.add(WriteOff(
+                    branch_id=branches[login].id, write_off_date=day, product_id=prod.id, product_name=prod.name,
+                    quantity=qty, reason=reason, unit_price=prod.wholesale_price, amount=prod.wholesale_price * qty,
+                    comment="Помялись при доставке" if reason == WriteOffReason.DAMAGED else None,
+                    created_by_id=baristas[login].id, created_at=local_to_utc(day, 21, rnd.randint(0, 50)),
+                ))
 
     # --- Производственные смены: закрыты те, что уже отработаны (после 07:50 дня доставки) ---
     for day in order_days:
         closed_at = local_to_utc(day, 7, 50)
         closed = closed_at <= now_utc
         db.add(ProductionShift(production_date=day, is_closed=closed,
-                               closed_at=closed_at if closed else None,
-                               closed_by=admin if closed else None))
+                               closed_at=closed_at if closed else None, closed_by=director if closed else None))
     db.commit()
 
 
@@ -311,16 +382,17 @@ def main() -> None:
 
     with SessionLocal() as db:
         if db.scalar(select(User).limit(1)) is not None:
-            print("✓ База уже заполнена. Для пересоздания: python seed.py --reset")
+            print("✓ База уже заполнена (миграции применены). Для пересоздания тестовых данных: python seed.py --reset")
             return
-        print("• Заполняю демо-данными (Бишкек)…")
+        print("• Заполняю тестовыми данными (Бишкек)…")
         seed(db)
         orders = db.query(Order).count()
+        branches = db.query(Branch).count()
         tomorrow = now_local().date() + timedelta(days=1)
 
-    print(f"✓ Готово: 4 кофейни, 12 видов сырья, 8 изделий с ТТК, заказов в истории: {orders}.")
+    print(f"✓ Готово: 4 группы клиентов, {branches} филиалов, 8 изделий с ТТК, заказов: {orders}.")
     print(f"  Заказы на завтра ({tomorrow:%d.%m.%Y}) принимаются до {deadline_for(tomorrow):%d.%m %H:%M} по Бишкеку.")
-    print("  Демо-доступы — в README.md, раздел «Демо-доступы».")
+    print("  Тестовые логины всех ролей — в README.md, раздел «Тестовые доступы».")
 
 
 if __name__ == "__main__":
